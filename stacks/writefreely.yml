@@ -1,48 +1,69 @@
 # DOMAIN=example.com docker stack deploy -c writefreely.yml writefreely
 
-version: '3.8'
-
 services:
   web:
-    image: writeas/writefreely:${VERSION:-0.12.0}
+    image: ${IMAGE:-ethibox/writefreely}:${VERSION:-0.17.2}
     entrypoint: /bin/sh
     command:
-      - -c
+      - -ec
       - |
-        set -e
-        wget -O /go/config.ini https://git.io/Ju8Wf
-        sed -i -e s%#APP_URL%${SCHEME:-https}://${DOMAIN:-writefreely.localhost}%g /go/config.ini
-        sed -i -e s/#APP_OPENREGISTRATION/${APP_OPENREGISTRATION:-true}/g /go/config.ini
-        sed -i -e s/#APP_FEDERATION/${APP_FEDERATION:-true}/g /go/config.ini
-        sed -i -e s/#APP_THEME/${APP_THEME:-write}/g /go/config.ini
-        sed -i -e s/#APP_TITLE/${APP_TITLE:-Writefreely}/g /go/config.ini
-        sed -i -e s/#APP_WEBFONT/${APP_WEBFONT:-true}/g /go/config.ini
+        cat > /go/config.ini <<EOF
+        [server]
+        port = 8080
+        bind = 0.0.0.0
+
+        [database]
+        type     = mysql
+        username = writefreely
+        password = ${MYSQL_PASSWORD:-myp@ssw0rd}
+        database = writefreely
+        host     = mariadb
+        port     = 3306
+
+        [app]
+        site_name         = ${APP_TITLE:-Writefreely}
+        host              = https://${DOMAIN:-writefreely.localhost}
+        theme             = ${APP_THEME:-write}
+        webfonts          = ${APP_WEBFONT:-true}
+        open_registration = ${APP_OPENREGISTRATION:-true}
+        federation        = ${APP_FEDERATION:-true}
+        EOF
+
+        if [ "${DISABLE_ROBOTS:-false}" = "true" ]; then
+          printf 'User-agent: *\nDisallow: /\n' > /go/static/robots.txt
+        fi
+
         cmd/writefreely/writefreely --init-db
         cmd/writefreely/writefreely --gen-keys
         cmd/writefreely/writefreely
     volumes:
       - ${VOLUME_PATH}keys:/go/keys
     deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
       labels:
         - traefik.enable=true
         - traefik.http.routers.writefreely-${NUMBER:-1}.rule=Host(`${DOMAIN:-writefreely.localhost}`)
-        - traefik.http.routers.writefreely-${NUMBER:-1}.entrypoints=${SCHEME:-https}
-        - traefik.http.routers.writefreely-${NUMBER:-1}.service=writefreely-${NUMBER:-1}
-        - traefik.http.routers.writefreely-${NUMBER:-1}.tls.certresolver=letsencrypt
         - traefik.http.services.writefreely-${NUMBER:-1}.loadbalancer.server.port=8080
     networks:
       - internal
       - traefik
 
   mariadb:
-    image: mariadb:10.5.9
+    image: mariadb:${MARIADB_VERSION:-11.4}
     volumes:
-      - ${VOLUME_PATH}mariadb:/var/lib/mysql:cached
+      - ${VOLUME_PATH}mariadb:/var/lib/mysql
     environment:
-      - MYSQL_ROOT_PASSWORD=myp@ssw0rd
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:-myp@ssw0rd}
       - MYSQL_DATABASE=writefreely
+      - MYSQL_PASSWORD=${MYSQL_PASSWORD:-myp@ssw0rd}
       - MYSQL_USER=writefreely
-      - MYSQL_PASSWORD=myp@ssw0rd
+      - MARIADB_AUTO_UPGRADE=1
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
     networks:
       - internal
 

@@ -1,15 +1,18 @@
 # DOMAIN=example.com docker stack deploy -c ghost.yml ghost
 
-version: '3.8'
-
 services:
   web:
-    image: ghost:${VERSION:-4.11.0-alpine}
+    image: ghost:${VERSION:-6.85.2-alpine}
     volumes:
       - ${VOLUME_PATH}ghost:/var/lib/ghost/content
     environment:
       - NODE_ENV=${NODE_ENV:-production}
-      - url=${SCHEME:-https}://${DOMAIN:-ghost.localhost}
+      - url=https://${DOMAIN:-ghost.localhost}
+      - database__client=${DATABASE_CLIENT:-mysql}
+      - database__connection__user=${DATABASE_USER:-ghost}
+      - database__connection__host=${DATABASE_HOST:-mariadb}
+      - database__connection__database=${DATABASE_NAME:-ghost}
+      - database__connection__password=${DATABASE_PASSWORD:-myp@ssw0rd}
       - mail__transport=${MAIL_TRANSPORT:-SMTP}
       - mail__from=${SMTP_FROM}
       - mail__options__host=${SMTP_HOST}
@@ -18,18 +21,43 @@ services:
       - mail__options__auth__user=${SMTP_USER}
       - mail__options__auth__pass=${SMTP_PASSWORD}
     deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
       labels:
         - traefik.enable=true
         - traefik.http.routers.ghost-${NUMBER:-1}.rule=Host(`${DOMAIN:-ghost.localhost}`)
-        - traefik.http.routers.ghost-${NUMBER:-1}.entrypoints=${SCHEME:-https}
-        - traefik.http.routers.ghost-${NUMBER:-1}.service=ghost-${NUMBER:-1}
-        - traefik.http.routers.ghost-${NUMBER:-1}.tls.certresolver=letsencrypt
         - traefik.http.services.ghost-${NUMBER:-1}.loadbalancer.server.port=2368
+    networks:
+      - internal
+      - traefik
+
+  mariadb:
+    image: mariadb:${MARIADB_VERSION:-11.4}
+    command: --character-set-collations=utf8mb4=utf8mb4_general_ci
+    environment:
+      - MYSQL_USER=ghost
+      - MYSQL_DATABASE=ghost
+      - MYSQL_PASSWORD=${DATABASE_PASSWORD:-myp@ssw0rd}
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:-myp@ssw0rd}
+      - MARIADB_AUTO_UPGRADE=1
+    volumes:
+      - ${VOLUME_PATH}mariadb:/var/lib/mysql
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
+    networks:
+      - internal
 
 volumes:
   ghost:
+  mariadb:
 
 networks:
-  default:
+  internal:
+    driver: overlay
+    attachable: true
+  traefik:
     external: true
     name: traefik-net

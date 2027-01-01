@@ -1,0 +1,24 @@
+# DOMAIN=example.com docker stack deploy -c whoami.yml whoami
+
+services:
+  whoami:
+    image: traefik/whoami:${VERSION:-v1.12.0}
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
+      labels:
+        - traefik.enable=true
+        - traefik.http.routers.whoami-${NUMBER:-1}.rule=Host(`${DOMAIN:-whoami.localhost}`)
+        - traefik.http.services.whoami-${NUMBER:-1}.loadbalancer.server.port=${PORT:-80}
+    networks:
+      - internal
+      - traefik
+
+networks:
+  internal:
+    driver: overlay
+    attachable: true
+  traefik:
+    external: true
+    name: traefik-net

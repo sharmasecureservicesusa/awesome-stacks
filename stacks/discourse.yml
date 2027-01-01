@@ -1,75 +1,89 @@
-# DOMAIN=example.com docker stack deploy -c discourse.yml discourse
-
-version: '3.8'
-
-x-defaults: &defaults
-  environment:
-    - DISCOURSE_DATABASE_HOST=postgres
-    - DISCOURSE_DATABASE_NAME=discourse
-    - DISCOURSE_DATABASE_USER=discourse
-    - DISCOURSE_DATABASE_PASSWORD=myp@ssw0rd
-    - DISCOURSE_USERNAME=${ADMIN_USERNAME:-admin}
-    - DISCOURSE_PASSWORD=${ADMIN_PASSWORD:-myp@ssw0rd}
-    - DISCOURSE_EMAIL=${ADMIN_EMAIL:-admin@example.com}
-    - DISCOURSE_HOST=${DOMAIN:-discourse.localhost}
-    - DISCOURSE_PORT=3000
-    - SMTP_HOST=${SMTP_HOST}
-    - SMTP_PORT=${SMTP_PORT}
-    - SMTP_USER=${SMTP_USER}
-    - SMTP_PASSWORD=${SMTP_PASSWORD}
-    - SMTP_TLS=${SMTP_TLS:-yes}
-    - SMTP_AUTH=${SMTP_AUTH:-login}
-    - ALLOW_EMPTY_PASSWORD=yes
+# DOMAIN=example.com ADMIN_PASSWORD=$(openssl rand -hex 16) docker stack deploy -c discourse.yml discourse
 
 services:
-  discourse:
-    <<: *defaults
-    image: bitnami/discourse:${VERSION:-2.7.7}
+  app:
+    image: discourse/discourse:${VERSION:-2026.7.8}
+    command:
+      - /bin/bash
+      - -ec
+      - |
+        rm -f /etc/runit/1.d/install-ssl
+        /etc/runit/1.d/00-ensure-links
+        cd /var/www/discourse
+        su discourse -c 'bundle exec rake db:migrate'
+        su discourse -c 'bundle exec rails runner -' <<'RUBY'
+          email = ENV["DISCOURSE_DEVELOPER_EMAILS"]
+          exit if User.find_by_email(email)
+          admin = User.create!(username: "admin", email: email, password: ENV["ADMIN_PASSWORD"])
+          admin.grant_admin!
+          admin.activate(keep_password: true)
+        RUBY
+        exec /sbin/boot
     volumes:
-      - ${VOLUME_PATH}data:/bitnami
+      - ${VOLUME_PATH}data:/shared
+    environment:
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:?}
+      - DISCOURSE_DB_HOST=postgres
+      - DISCOURSE_DB_NAME=discourse
+      - DISCOURSE_DB_USERNAME=discourse
+      - DISCOURSE_DB_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
+      - DISCOURSE_REDIS_HOST=redis
+      - DISCOURSE_SMTP_PORT=${SMTP_PORT:-587}
+      - DISCOURSE_SMTP_USER_NAME=${SMTP_USER}
+      - DISCOURSE_SMTP_PASSWORD=${SMTP_PASSWORD}
+      - DISCOURSE_SMTP_ENABLE_START_TLS=${SMTP_TLS:-true}
+      - DISCOURSE_SMTP_ADDRESS=${SMTP_HOST:-smtp.example.com}
+      - DISCOURSE_DEVELOPER_EMAILS=${ADMIN_EMAIL:-admin@example.com}
+      - DISCOURSE_NOTIFICATION_EMAIL=${SMTP_FROM:-noreply@example.com}
+      - DISCOURSE_HOSTNAME=${DOMAIN:-discourse.localhost}
+      - DISCOURSE_FORCE_HTTPS=${FORCE_HTTPS:-true}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fL http://localhost/srv/status || exit 1"]
+      start_period: 1m
     deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
       labels:
         - traefik.enable=true
         - traefik.http.routers.discourse-${NUMBER:-1}.rule=Host(`${DOMAIN:-discourse.localhost}`)
-        - traefik.http.routers.discourse-${NUMBER:-1}.entrypoints=${SCHEME:-https}
-        - traefik.http.routers.discourse-${NUMBER:-1}.service=discourse-${NUMBER:-1}
-        - traefik.http.routers.discourse-${NUMBER:-1}.tls.certresolver=letsencrypt
-        - traefik.http.services.discourse-${NUMBER:-1}.loadbalancer.server.port=3000
+        - traefik.http.services.discourse-${NUMBER:-1}.loadbalancer.server.port=80
     networks:
       - traefik
       - internal
 
-  sidekiq:
-    <<: *defaults
-    image: bitnami/discourse:${VERSION:-2.7.7}
-    command: /opt/bitnami/scripts/discourse-sidekiq/run.sh
-    volumes:
-      - ${VOLUME_PATH}sidekiq:/bitnami
-    networks:
-      - internal
-
   postgres:
-    image: postgres:12-alpine
+    image: ${POSTGRES_IMAGE:-discourse/postgres}:${POSTGRES_VERSION:-pg16}
     environment:
       - POSTGRES_DB=discourse
       - POSTGRES_USER=discourse
-      - POSTGRES_PASSWORD=myp@ssw0rd
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
+      - DB_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "discourse"]
     volumes:
-      - ${VOLUME_PATH}postgres:/var/lib/postgresql/data
+      - ${VOLUME_PATH}postgres:/var/lib/postgresql
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
     networks:
       - internal
 
   redis:
-    image: redis:6-alpine
-    environment:
-      - ALLOW_EMPTY_PASSWORD=yes
+    image: redis:${REDIS_VERSION:-8-alpine}
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
     networks:
       - internal
 
 volumes:
-  postgres:
   data:
-  sidekiq:
+  postgres:
 
 networks:
   internal:

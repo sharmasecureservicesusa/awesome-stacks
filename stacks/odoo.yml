@@ -1,53 +1,72 @@
 # DOMAIN=example.com docker stack deploy -c odoo.yml odoo
 
-version: '3.8'
-
 services:
-  web:
-    image: odoo:${VERSION:-14.0}
-    entrypoint: /bin/sh
+  init:
     user: root
+    image: &image odoo:${VERSION:-18.0}
+    volumes: &volumes
+      - ${VOLUME_PATH}config:/etc/odoo
+      - ${VOLUME_PATH}odoo:/var/lib/odoo
+      - ${VOLUME_PATH}addons:/mnt/extra-addons
     command:
+      - /bin/sh
       - -c
       - |
-        curl -o /etc/odoo/odoo.conf https://raw.githubusercontent.com/odoo/docker/master/14.0/odoo.conf
-        chown -R 101:101 /etc/odoo /var/lib/odoo
-        /entrypoint.sh odoo
-    volumes:
-      - ${VOLUME_PATH}odoo:/var/lib/odoo
-      - ${VOLUME_PATH}config:/etc/odoo
-      - ${VOLUME_PATH}addons:/mnt/extra-addons
-    environment:
-      - USER=odoo
-      - PASSWORD=myp@ssw0rd
+        if [ ! -f /etc/odoo/odoo.conf ]; then
+        cat << EOF > /etc/odoo/odoo.conf
+        [options]
+        addons_path = /mnt/extra-addons
+        data_dir = /var/lib/odoo
+        EOF
+        fi
+        chown -R odoo:odoo /etc/odoo /var/lib/odoo
     deploy:
+      restart_policy:
+        condition: on-failure
+
+  web:
+    image: *image
+    volumes: *volumes
+    environment:
+      - POSTGRES_USER=odoo
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
+      - DB_PORT_5432_TCP_ADDR=postgres
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
       labels:
         - traefik.enable=true
         - traefik.http.routers.odoo-${NUMBER:-1}.rule=Host(`${DOMAIN:-odoo.localhost}`)
-        - traefik.http.routers.odoo-${NUMBER:-1}.entrypoints=${SCHEME:-https}
-        - traefik.http.routers.odoo-${NUMBER:-1}.service=odoo-${NUMBER:-1}
-        - traefik.http.routers.odoo-${NUMBER:-1}.tls.certresolver=letsencrypt
+        - traefik.http.routers.odoo-${NUMBER:-1}.middlewares=odoo-${NUMBER:-1}
         - traefik.http.services.odoo-${NUMBER:-1}.loadbalancer.server.port=8069
+        - traefik.http.middlewares.odoo-${NUMBER:-1}.headers.customRequestHeaders.X-Forwarded-Proto=https
     networks:
       - internal
       - traefik
 
-  db:
-    image: postgres:12-alpine
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres}:${POSTGRES_VERSION:-16-alpine}
+    environment:
+      - POSTGRES_USER=odoo
+      - POSTGRES_DB=postgres
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "odoo"]
     volumes:
       - ${VOLUME_PATH}db:/var/lib/postgresql/data
-    environment:
-      - POSTGRES_DB=postgres
-      - POSTGRES_PASSWORD=myp@ssw0rd
-      - POSTGRES_USER=odoo
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
     networks:
       - internal
 
 volumes:
+  db:
   odoo:
   config:
   addons:
-  db:
 
 networks:
   internal:

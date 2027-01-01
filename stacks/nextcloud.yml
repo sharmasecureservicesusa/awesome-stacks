@@ -1,67 +1,51 @@
-# DOMAIN=example.com docker stack deploy -c nextcloud.yml nextcloud
-
-version: '3.8'
+# DOMAIN=example.com ADMIN_PASSWORD=myp@ssw0rd docker stack deploy -c nextcloud.yml nextcloud
 
 services:
   nginx:
     image: ethibox/nginx-proxy:latest
-    command:
-      - /bin/sh
-      - -c
-      - |
-        # cp /etc/nginx/nginx-collabora.conf /etc/nginx/nginx.conf
-        cp /etc/nginx/nginx-nextcloud.conf /etc/nginx/nginx.conf
-        sed -i -e 's/app:9000/'$$STACK_NAME'_app:9000/g' /etc/nginx/nginx.conf
-        nginx -g 'daemon off;'
     environment:
-      - STACK_NAME={{ index .Service.Labels "com.docker.stack.namespace" }}
+      - NGINX_TEMPLATE=${NGINX_TEMPLATE:-/etc/nginx/nextcloud.template}
+      - SERVER_NAME={{ index .Service.Labels "com.docker.stack.namespace" }}_app
     volumes:
-      - ${VOLUME_PATH}nextcloud:/var/www/html:cached
+      - ${VOLUME_PATH}nextcloud:/var/www/html
     deploy:
+      update_config:
+        order: start-first
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
       labels:
         - traefik.enable=true
         - traefik.http.routers.nextcloud-${NUMBER:-1}.rule=Host(`${DOMAIN:-nextcloud.localhost}`)
-        - traefik.http.routers.nextcloud-${NUMBER:-1}.entrypoints=${SCHEME:-https}
-        - traefik.http.routers.nextcloud-${NUMBER:-1}.service=nextcloud-${NUMBER:-1}
-        - traefik.http.routers.nextcloud-${NUMBER:-1}.tls.certresolver=letsencrypt
-        - traefik.http.routers.nextcloud-${NUMBER:-1}.middlewares=nextcloud-${NUMBER:-1},nextcloud-${NUMBER:-1}-redirect,nextcloud-${NUMBER:-1}-redirect2
+        - traefik.http.routers.nextcloud-${NUMBER:-1}.middlewares=nextcloud-${NUMBER:-1}
         - traefik.http.services.nextcloud-${NUMBER:-1}.loadbalancer.server.port=80
-        - traefik.http.middlewares.nextcloud-${NUMBER:-1}.headers.customRequestHeaders.X-Forwarded-Proto=${SCHEME:-https}
-        - traefik.http.middlewares.nextcloud-${NUMBER:-1}.headers.customResponseHeaders.Referrer-Policy=no-referrer
+        - traefik.http.middlewares.nextcloud-${NUMBER:-1}.headers.customRequestHeaders.X-Forwarded-Proto=https
         - traefik.http.middlewares.nextcloud-${NUMBER:-1}.headers.customResponseHeaders.Strict-Transport-Security=max-age=31536000
-        - traefik.http.middlewares.nextcloud-${NUMBER:-1}.headers.customResponseHeaders.X-Frame-Options=SAMEORIGIN
-        - traefik.http.middlewares.nextcloud-${NUMBER:-1}-redirect.redirectregex.regex=/.well-known/(card|cal)dav
-        - traefik.http.middlewares.nextcloud-${NUMBER:-1}-redirect.redirectregex.replacement=/remote.php/dav/
-        - traefik.http.middlewares.nextcloud-${NUMBER:-1}-redirect.redirectregex.permanent=true
-        - traefik.http.middlewares.nextcloud-${NUMBER:-1}-redirect2.replacepathregex.regex=^(/.well-known.*)
-        - traefik.http.middlewares.nextcloud-${NUMBER:-1}-redirect2.replacepathregex.replacement=/index.php$${1}
     networks:
       - internal
       - traefik
 
   app:
-    image: nextcloud:${VERSION:-22-fpm-alpine}
+    image: &image nextcloud:${VERSION:-35.0.4-fpm-alpine}
+    entrypoint: /bin/sh
     command:
-      - /bin/sh
       - -c
       - |
-        sleep 10
-        apk add --no-cache sudo imagemagick supervisor
-        sed -i -e s/\$${PHP_MEMORY_LIMIT}/2048M/g /usr/local/etc/php/conf.d/nextcloud.ini
-        sudo -u www-data php occ --no-warnings db:add-missing-indices -q
-        sudo -u www-data php occ --no-warnings db:add-missing-columns -q
-        sudo -u www-data php occ --no-warnings db:add-missing-primary-keys -q
-        sudo -u www-data php occ --no-warnings db:convert-filecache-bigint -q
-        sudo -u www-data php occ --no-warnings background:cron
-        sudo -u www-data php occ --no-warnings config:system:set force_language --value=$${FORCE_LANGUAGE}
-        sudo -u www-data php occ --no-warnings config:system:set default_phone_region --value=$${FORCE_LANGUAGE}
-        # sudo -u www-data php occ --no-warnings app:install richdocuments
-        # sudo -u www-data php occ --no-warnings app:enable --force richdocuments
-        # sudo -u www-data php occ --no-warnings config:app:set richdocuments wopi_url --value="${SCHEME:-https}://${DOMAIN:-nextcloud.localhost}"
-        wget -O /supervisord.conf https://raw.githubusercontent.com/nextcloud/docker/master/.examples/dockerfiles/cron/fpm-alpine/supervisord.conf
-        mkdir /var/log/supervisord /var/run/supervisord
-        /usr/bin/supervisord -c /supervisord.conf
-    environment:
+        apk add --no-cache fcgi
+        sed -i 's/pm = dynamic/pm = ondemand/g' /usr/local/etc/php-fpm.d/www.conf
+        sed -i "s/pm.max_children = 5/pm.max_children = ${PHP_FPM_MAX_CHILDREN:-60}/g" /usr/local/etc/php-fpm.d/www.conf
+        sed -i "s/;pm.process_idle_timeout = 10s/pm.process_idle_timeout = 10s/g" /usr/local/etc/php-fpm.d/www.conf
+        sed -i 's/;pm.max_requests/pm.max_requests/g' /usr/local/etc/php-fpm.d/www.conf
+        echo "php /var/www/html/occ app:disable app_api" > /docker-entrypoint-hooks.d/post-installation/setup.sh
+        echo "php /var/www/html/occ db:add-missing-indices -n" >> /docker-entrypoint-hooks.d/post-installation/setup.sh
+        echo "php /var/www/html/occ maintenance:repair --include-expensive -n" >> /docker-entrypoint-hooks.d/post-installation/setup.sh
+        if [ -n "${COLLABORA_URL}" ]; then
+          echo "php /var/www/html/occ app:install richdocuments" >> /docker-entrypoint-hooks.d/post-installation/setup.sh
+          echo "php /var/www/html/occ richdocuments:activate-config --wopi-url=${COLLABORA_URL}" >> /docker-entrypoint-hooks.d/post-installation/setup.sh
+        fi
+        chmod +x /docker-entrypoint-hooks.d/post-installation/setup.sh
+        exec /entrypoint.sh php-fpm
+    environment: &environment
       - DOMAIN=${DOMAIN:-nextcloud.localhost}
       - MYSQL_HOST=mariadb
       - MYSQL_DATABASE=${MYSQL_DATABASE:-nextcloud}
@@ -71,54 +55,91 @@ services:
       - FORCE_LANGUAGE=${FORCE_LANGUAGE:-en}
       - OVERWRITEHOST=${DOMAIN:-nextcloud.localhost}
       - OVERWRITEPROTOCOL=${OVERWRITEPROTOCOL:-https}
-      - TRUSTED_PROXIES=${TRUSTED_PROXIES:-172.xx.0.x}
+      - TRUSTED_PROXIES=${TRUSTED_PROXIES:-10.0.0.0/8 172.16.0.0/12}
       - REDIS_HOST=redis
-      - REDIS_HOST_PASSWORD=myp@ssw0rd
+      - REDIS_HOST_PASSWORD=${REDIS_PASSWORD:-myp@ssw0rd}
       - OBJECTSTORE_S3_HOST=${OBJECTSTORE_S3_HOST}
       - OBJECTSTORE_S3_BUCKET=${OBJECTSTORE_S3_BUCKET}
-      - OBJECTSTORE_S3_KEY=${OBJECTSTORE_S3_KEY}
-      - OBJECTSTORE_S3_SECRET=${OBJECTSTORE_S3_SECRET}
+      - AWS_ACCESS_KEY_ID=${OBJECTSTORE_S3_KEY}
+      - AWS_SECRET_ACCESS_KEY=${OBJECTSTORE_S3_SECRET}
       - OBJECTSTORE_S3_PORT=${OBJECTSTORE_S3_PORT}
       - OBJECTSTORE_S3_SSL=${OBJECTSTORE_S3_SSL}
       - OBJECTSTORE_S3_REGION=${OBJECTSTORE_S3_REGION}
       - OBJECTSTORE_S3_USEPATH_STYLE=${OBJECTSTORE_S3_USEPATH_STYLE}
       - OBJECTSTORE_S3_OBJECT_PREFIX=${OBJECTSTORE_S3_OBJECT_PREFIX}
+      - PHP_OPCACHE_MEMORY_CONSUMPTION=${PHP_OPCACHE_MEMORY_CONSUMPTION:-512}
+      - PHP_MEMORY_LIMIT=${PHP_MEMORY_LIMIT:-512M}
+      - PHP_UPLOAD_LIMIT=${PHP_UPLOAD_LIMIT:-512M}
+      - NEXTCLOUD_ADMIN_USER=${ADMIN_USERNAME:-admin}
+      - NEXTCLOUD_ADMIN_PASSWORD=${ADMIN_PASSWORD:?}
+      - NC_default_phone_region=${NC_default_phone_region:-FR}
+      - NC_loglevel=${NC_loglevel:-2}
+      - NC_maintenance_window_start=1
     volumes:
-      - ${VOLUME_PATH}nextcloud:/var/www/html:cached
+      - ${VOLUME_PATH}nextcloud:/var/www/html
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - REQUEST_METHOD="GET" SCRIPT_NAME="status.php" SCRIPT_FILENAME="status.php" cgi-fcgi -bind -connect "127.0.0.1:9000" | grep -q '"installed":true'
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10m
+    deploy:
+      resources:
+        limits:
+          cpus: ${CPU_LIMIT:-2.0}
+          memory: ${MEMORY_LIMIT:-2G}
     networks:
       - internal
-      - traefik
+
+  cron:
+    image: *image
+    entrypoint: /cron.sh
+    environment: *environment
+    volumes:
+      - ${VOLUME_PATH}nextcloud:/var/www/html
+    deploy:
+      resources:
+        limits:
+          cpus: ${CRON_CPU_LIMIT:-2.0}
+          memory: ${MEMORY_LIMIT:-2G}
+    networks:
+      - internal
 
   mariadb:
-    image: mariadb:10.5.9
+    image: mariadb:${MARIADB_VERSION:-11.4}
+    command: --transaction-isolation=READ-COMMITTED --binlog-format=ROW
     environment:
       - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:-myp@ssw0rd}
       - MYSQL_USER=${MYSQL_USER:-nextcloud}
       - MYSQL_DATABASE=${MYSQL_DATABASE:-nextcloud}
       - MYSQL_PASSWORD=${MYSQL_PASSWORD:-myp@ssw0rd}
+      - MARIADB_AUTO_UPGRADE=1
     volumes:
       - ${VOLUME_PATH}mariadb:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
     networks:
       - internal
 
   redis:
-    image: redis:6-alpine
+    image: redis:${REDIS_VERSION:-8-alpine}
     environment:
-      - REDIS_HOST_PASSWORD=myp@ssw0rd
+      - REDIS_HOST_PASSWORD=${REDIS_PASSWORD:-myp@ssw0rd}
     command: /bin/sh -c 'redis-server --requirepass $$REDIS_HOST_PASSWORD'
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
     networks:
       - internal
-
-  # collabora:
-    # image: collabora/code:6.4.10.10
-    # environment:
-      # - extra_params=--o:ssl.enable=false --o:ssl.termination=true
-      # - SLEEPFORDEBUGGER=0
-      # - domain=${DOMAIN:-nextcloud.localhost}
-      # - username=${NEXTCLOUD_ADMIN_USER:-admin}
-      # - password=${NEXTCLOUD_ADMIN_PASSWORD:-myp@ssw0rd}
-    # networks:
-      # - internal
 
 volumes:
   nextcloud:

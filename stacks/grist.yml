@@ -1,0 +1,123 @@
+# DOMAIN=example.com docker stack deploy -c grist.yml grist
+
+services:
+  web:
+    image: gristlabs/grist:${VERSION:-1.7.24}
+    command:
+      - /bin/sh
+      - -c
+      - |
+        if [ -n "$$GRIST_OIDC_IDP_ISSUER" ]; then
+          until node -e "fetch(process.env.GRIST_OIDC_IDP_ISSUER).then(r => process.exit(r.status < 500 ? 0 : 1)).catch(() => process.exit(1))" 2>/dev/null; do
+            echo "Waiting for Keycloak at $$GRIST_OIDC_IDP_ISSUER..."
+            sleep 5
+          done
+        else
+          unset GRIST_OIDC_IDP_ISSUER # Grist enables OIDC even when empty
+        fi
+        exec node ./sandbox/supervisor.mjs
+    volumes:
+      - ${VOLUME_PATH}grist:/persist
+    environment:
+      - APP_HOME_URL=https://${DOMAIN:-grist.localhost}
+      - GRIST_DEFAULT_EMAIL=${ADMIN_EMAIL:-admin@example.com}
+      - GRIST_ANON_PLAYGROUND=${GRIST_ANON_PLAYGROUND:-false}
+      - GRIST_PERSONAL_ORGS=${GRIST_PERSONAL_ORGS:-true}
+      - GRIST_ORG_CREATION_ANYONE=${GRIST_ORG_CREATION_ANYONE:-true}
+      - REDIS_URL=redis://redis:6379
+      - GRIST_DOCS_MINIO_PORT=9000
+      - GRIST_DOCS_MINIO_USE_SSL=0
+      - GRIST_DOCS_MINIO_BUCKET=grist
+      - GRIST_DOCS_MINIO_ENDPOINT=minio
+      - GRIST_DOCS_MINIO_ACCESS_KEY=${MINIO_ROOT_USER:-grist}
+      - GRIST_DOCS_MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:-myp@ssw0rd}
+      - GRIST_DOC_WORKER_ID=${GRIST_DOC_WORKER_ID:-testDocWorkerId_8484}
+      - GRIST_OIDC_IDP_ISSUER=${GRIST_OIDC_IDP_ISSUER}
+      - GRIST_OIDC_IDP_CLIENT_ID=${GRIST_OIDC_IDP_CLIENT_ID}
+      - GRIST_OIDC_IDP_CLIENT_SECRET=${GRIST_OIDC_IDP_CLIENT_SECRET}
+      - GRIST_OIDC_SP_HOST=https://${DOMAIN:-grist.localhost}
+      - GRIST_OIDC_IDP_SCOPES=${GRIST_OIDC_IDP_SCOPES:-openid profile email}
+      - ASSISTANT_API_KEY=${ASSISTANT_API_KEY}
+      - ASSISTANT_MODEL=${ASSISTANT_MODEL:-gpt-4o-2024-08-06}
+      - ASSISTANT_MAX_TOOL_CALLS=${ASSISTANT_MAX_TOOL_CALLS:-10}
+      - ASSISTANT_LONGER_CONTEXT_MODEL=${ASSISTANT_LONGER_CONTEXT_MODEL}
+      - ASSISTANT_CHAT_COMPLETION_ENDPOINT=${ASSISTANT_CHAT_COMPLETION_ENDPOINT:-https://api.openai.com/v1/chat/completions}
+      - GRIST_SANDBOX_FLAVOR=${GRIST_SANDBOX_FLAVOR:-pyodide}
+      - ALLOWED_WEBHOOK_DOMAINS=${ALLOWED_WEBHOOK_DOMAINS}
+      - GRIST_NODEMAILER_CONFIG={"host":"${SMTP_HOST:-smtp.example.com}","port":${SMTP_PORT:-587},"auth":{"user":"${SMTP_USERNAME}","pass":"${SMTP_PASSWORD}"}}
+      - GRIST_NODEMAILER_SENDER={"name":"Grist","email":"${SMTP_FROM:-noreply@example.com}"}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:8484/o/docs/login', {redirect: 'manual'}).then(r => process.exit(r.status === 302 ? 0 : 1)).catch(() => process.exit(1))"]
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
+      labels:
+        - traefik.enable=true
+        - traefik.http.routers.grist-${NUMBER:-1}.rule=Host(`${DOMAIN:-grist.localhost}`)
+        - traefik.http.services.grist-${NUMBER:-1}.loadbalancer.server.port=8484
+    networks:
+      - internal
+      - traefik
+
+  minio:
+    image: ${MINIO_IMAGE:-ethibox/minio}:${MINIO_VERSION:-RELEASE.2025-04-22T22-12-26Z-cpuv1}
+    command: server /data --console-address ":9001"
+    volumes:
+      - ${VOLUME_PATH}minio:/data
+    environment:
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER:-grist}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:-myp@ssw0rd}
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
+    networks:
+      - internal
+
+  minio-init:
+    image: ${MC_IMAGE:-ethibox/mc}:${MC_VERSION:-RELEASE.2025-08-13T08-35-41Z}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" --api S3v4
+        until timeout 5s mc admin info local; do
+          echo "Waiting for Minio..."
+          sleep 1
+        done
+        mc mb --ignore-existing local/grist
+        mc version enable local/grist
+        exit 0
+    environment:
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER:-grist}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:-myp@ssw0rd}
+    networks:
+      - internal
+    deploy:
+      restart_policy:
+        condition: on-failure
+
+  redis:
+    image: redis:${REDIS_VERSION:-8-alpine}
+    volumes:
+      - ${VOLUME_PATH}redis:/data
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
+    networks:
+      - internal
+
+volumes:
+  grist:
+  minio:
+  redis:
+
+networks:
+  internal:
+    driver: overlay
+    attachable: true
+  traefik:
+    external: true
+    name: traefik-net

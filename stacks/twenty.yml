@@ -1,0 +1,89 @@
+# DOMAIN=example.com APP_SECRET=$(openssl rand -base64 32) docker stack deploy -c twenty.yml twenty
+
+services:
+  app:
+    image: &image twentycrm/twenty:${VERSION:-v2.77.0}
+    environment: &environment
+      - PORT=3000
+      - PG_DATABASE_URL=postgres://twenty:mypassw0rd@{{ index .Service.Labels "com.docker.stack.namespace" }}_postgres:5432/${POSTGRES_DB:-twenty}
+      - SERVER_URL=https://${DOMAIN:-twenty.localhost}
+      - FRONT_BASE_URL=https://${DOMAIN:-twenty.localhost}
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
+      - SIGN_IN_PREFILLED=${SIGN_IN_PREFILLED:-false}
+      - STORAGE_TYPE=${STORAGE_TYPE:-local}
+      - ENABLE_DB_MIGRATIONS=${ENABLE_DB_MIGRATIONS:-true}
+      - IS_MULTIWORKSPACE_ENABLED=${IS_MULTIWORKSPACE_ENABLED:-false}
+      - APP_SECRET=${APP_SECRET:?}
+    volumes: &volumes
+      - ${VOLUME_PATH}data:/app/packages/twenty-server/.local-storage
+      - ${VOLUME_PATH}docker:/app/docker-data
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
+      labels:
+        - traefik.enable=true
+        - traefik.http.routers.twenty-${NUMBER:-1}.rule=Host(`${DOMAIN:-twenty.localhost}`) || HostRegexp(`{subdomain:[a-z0-9-]+}.${DOMAIN:-twenty.localhost}`)
+        - traefik.http.services.twenty-${NUMBER:-1}.loadbalancer.server.port=3000
+    networks:
+      - traefik
+      - internal
+
+  init:
+    image: busybox:latest
+    command: chown -R 1000:1000 /app/packages/twenty-server/.local-storage /app/docker-data
+    volumes: *volumes
+    deploy:
+      restart_policy:
+        condition: on-failure
+
+  worker:
+    image: *image
+    command: ["yarn", "worker:prod"]
+    environment: *environment
+    volumes: *volumes
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
+    networks:
+      - internal
+
+  redis:
+    image: redis:${REDIS_VERSION:-8-alpine}
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
+    networks:
+      - internal
+
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres}:${POSTGRES_VERSION:-16-alpine}
+    environment:
+      - POSTGRES_DB=twenty
+      - POSTGRES_USER=twenty
+      - POSTGRES_PASSWORD=mypassw0rd
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "twenty"]
+    volumes:
+      - ${VOLUME_PATH}postgres:/var/lib/postgresql/data
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
+    networks:
+      - internal
+
+volumes:
+  data:
+  docker:
+  postgres:
+
+networks:
+  internal:
+    driver: overlay
+    attachable: true
+  traefik:
+    external: true
+    name: traefik-net

@@ -1,0 +1,75 @@
+# DOMAIN=example.com SECRET=$(openssl rand -hex 32) docker stack deploy -c lufi.yml lufi
+
+services:
+  init:
+    image: busybox:latest
+    command: chown -R 1000:1000 /usr/lufi/data /usr/lufi/files
+    volumes: &volumes
+      - ${VOLUME_PATH}data:/usr/lufi/data
+      - ${VOLUME_PATH}files:/usr/lufi/files
+    deploy:
+      restart_policy:
+        condition: on-failure
+
+  web:
+    image: &image ethibox/lufi:${VERSION:-0.07.5}
+    environment: &environment
+      - MAX_DELAY=${MAX_DELAY:-30}
+      - SECRET=${SECRET:?}
+      - CRON_DELAY=${CRON_DELAY:-86400}
+      - ENABLE_CRON=${ENABLE_CRON:-true}
+      - DEFAULT_DELAY=${DEFAULT_DELAY:-1}
+      - MAX_TOTAL_SIZE=${MAX_TOTAL_SIZE:-50}
+      - POLICY_WHEN_FULL=${POLICY_WHEN_FULL:-warn}
+      - MAX_FILE_SIZE=${MAX_FILE_SIZE:-2147483648}
+      - ADMIN_EMAIL=${ADMIN_EMAIL:-contact@example.com}
+    volumes: *volumes
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
+      labels:
+        - traefik.enable=true
+        - traefik.http.routers.lufi-${NUMBER:-1}.rule=Host(`${DOMAIN:-lufi.localhost}`)
+        - traefik.http.services.lufi-${NUMBER:-1}.loadbalancer.server.port=8081
+    networks:
+      - traefik
+      - internal
+
+  cron:
+    image: *image
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        [ "$$ENABLE_CRON" = "true" ] || exit 0
+        while true; do
+          script/lufi cron cleanfiles --mode production
+          script/lufi cron cleanbdd --mode production
+          script/lufi cron watch --mode production
+          sleep $$CRON_DELAY
+        done
+    environment: *environment
+    volumes: *volumes
+    healthcheck:
+      disable: true
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
+      restart_policy:
+        condition: on-failure
+    networks:
+      - internal
+
+volumes:
+  data:
+  files:
+
+networks:
+  internal:
+    driver: overlay
+    attachable: true
+  traefik:
+    external: true
+    name: traefik-net

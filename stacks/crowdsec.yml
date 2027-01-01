@@ -1,0 +1,28 @@
+# docker stack deploy -c crowdsec.yml crowdsec
+# docker exec -it $(docker ps -qf name=crowdsec_crowdsec) cscli bouncers add traefik-bouncer
+
+services:
+  crowdsec:
+    image: crowdsecurity/crowdsec:${VERSION:-v1.8.3}
+    environment:
+      - COLLECTIONS=${COLLECTIONS:-crowdsecurity/traefik}
+      - CUSTOM_HOSTNAME=${CUSTOM_HOSTNAME:-crowdsec}
+    volumes:
+      - /var/log:/var/log:ro
+      - ${VOLUME_PATH}config:/etc/crowdsec
+      - ${VOLUME_PATH}data:/var/lib/crowdsec/data/
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
+    networks:
+      - traefik
+
+volumes:
+  data:
+  config:
+
+networks:
+  traefik:
+    external: true
+    name: traefik-net

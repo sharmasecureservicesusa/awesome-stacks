@@ -1,49 +1,66 @@
-# DOMAIN=example.com docker stack deploy -c etherpad.yml etherpad
-
-version: '3.8'
+# DOMAIN=example.com ADMIN_PASSWORD=myp@ssw0rd docker stack deploy -c etherpad.yml etherpad
 
 services:
+  init:
+    image: busybox:latest
+    command: chown -R 5001:5001 /opt/etherpad-lite/src/plugin_packages /opt/etherpad-lite/var /opt/etherpad-lite/src/static/images
+    volumes:
+      - ${VOLUME_PATH}plugins:/opt/etherpad-lite/src/plugin_packages
+      - ${VOLUME_PATH}images:/opt/etherpad-lite/src/static/images
+      - ${VOLUME_PATH}var:/opt/etherpad-lite/var
+    deploy:
+      restart_policy:
+        condition: on-failure
+
   web:
-    image: etherpad/etherpad:${VERSION:-1.8.14}
-    command:
-      - /bin/sh
-      - -c
-      - |
-        npm install ep_tables4 ep_copy_paste_images
-        node node_modules/ep_etherpad-lite/node/server.js
+    image: ${IMAGE:-etherpad/etherpad}:${VERSION:-3.5.0}
+    volumes:
+      - ${VOLUME_PATH}plugins:/opt/etherpad-lite/src/plugin_packages
+      - ${VOLUME_PATH}images:/opt/etherpad-lite/src/static/images
+      - ${VOLUME_PATH}var:/opt/etherpad-lite/var
     environment:
       - NODE_ENV=production
-      - DB_TYPE=mysql
-      - DB_HOST=mariadb
-      - DB_NAME=${MYSQL_DATABASE:-etherpad}
-      - DB_USER=${MYSQL_USER:-etherpad}
-      - DB_PASS=${MYSQL_PASSWORD:-myp@ssw0rd}
+      - DB_TYPE=postgres
+      - DB_HOST=postgres
+      - DB_NAME=etherpad
+      - DB_USER=etherpad
+      - DB_PASS=${POSTGRES_PASSWORD:-myp@ssw0rd}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:?}
+      - TRUST_PROXY=${TRUST_PROXY:-true}
+      - EP__ep_image_upload__storage__type=local
+      - EP__ep_image_upload__storage__baseFolder=/opt/etherpad-lite/src/static/images
+      - EP__ep_image_upload__storage__baseURL=https://${DOMAIN:-etherpad.localhost}/static/images/
+      - EP__ep_image_upload__maxFileSize=5000000
     deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
       labels:
         - traefik.enable=true
         - traefik.http.routers.etherpad-${NUMBER:-1}.rule=Host(`${DOMAIN:-etherpad.localhost}`)
-        - traefik.http.routers.etherpad-${NUMBER:-1}.entrypoints=${SCHEME:-https}
-        - traefik.http.routers.etherpad-${NUMBER:-1}.service=etherpad-${NUMBER:-1}
-        - traefik.http.routers.etherpad-${NUMBER:-1}.tls.certresolver=letsencrypt
         - traefik.http.services.etherpad-${NUMBER:-1}.loadbalancer.server.port=9001
     networks:
       - traefik
       - internal
 
-  mariadb:
-    image: mariadb:10.5.9
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres}:${POSTGRES_VERSION:-16-alpine}
     environment:
-      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:-myp@ssw0rd}
-      - MYSQL_USER=${MYSQL_USER:-etherpad}
-      - MYSQL_DATABASE=${MYSQL_DATABASE:-etherpad}
-      - MYSQL_PASSWORD=${MYSQL_PASSWORD:-myp@ssw0rd}
+      - POSTGRES_DB=etherpad
+      - POSTGRES_USER=etherpad
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "etherpad"]
     volumes:
-      - ${VOLUME_PATH}mariadb:/var/lib/mysql
+      - ${VOLUME_PATH}postgres:/var/lib/postgresql/data
     networks:
       - internal
 
 volumes:
-  mariadb:
+  var:
+  plugins:
+  images:
+  postgres:
 
 networks:
   internal:

@@ -1,6 +1,4 @@
-# DOMAIN=example.com docker stack deploy -c fathom.yml fathom
-
-version: '3.8'
+# DOMAIN=example.com ADMIN_PASSWORD=myp@ssw0rd docker stack deploy -c fathom.yml fathom
 
 services:
   web:
@@ -13,16 +11,13 @@ services:
         ./fathom server
     environment:
       - ADMIN_EMAIL=${ADMIN_EMAIL:-admin@example.com}
-      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-myp@ssw0rd}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:?}
     volumes:
       - ${VOLUME_PATH}fathom:/app
     deploy:
       labels:
         - traefik.enable=true
         - traefik.http.routers.fathom-${NUMBER:-1}.rule=Host(`${DOMAIN:-fathom.localhost}`)
-        - traefik.http.routers.fathom-${NUMBER:-1}.entrypoints=${SCHEME:-https}
-        - traefik.http.routers.fathom-${NUMBER:-1}.service=fathom-${NUMBER:-1}
-        - traefik.http.routers.fathom-${NUMBER:-1}.tls.certresolver=letsencrypt
         - traefik.http.services.fathom-${NUMBER:-1}.loadbalancer.server.port=8080
     networks:
       - traefik

@@ -1,42 +1,44 @@
-# DOMAIN=example.com docker stack deploy -c umami.yml umami
-
-version: '3.8'
+# DOMAIN=example.com APP_SECRET=$(openssl rand -hex 32) docker stack deploy -c umami.yml umami
 
 services:
   umami:
-    image: ghcr.io/mikecao/umami:$[VERSION:-postgresql-latest}
+    image: umamisoftware/umami:${VERSION:-3.5.1}
     environment:
-      - DATABASE_URL=postgresql://umami:myp@ssw0rd@postgres:5432/umami
       - DATABASE_TYPE=postgresql
-      - HASH_SALT=${HASH_SALT:-replace-me-with-a-random-string}
+      - DATABASE_URL=postgresql://umami:${POSTGRES_PASSWORD:-myp@ssw0rd}@{{ index .Service.Labels "com.docker.stack.namespace" }}_postgres:5432/umami
+      - APP_SECRET=${APP_SECRET:?}
+      - COLLECT_API_ENDPOINT=${COLLECT_API_ENDPOINT:-}
+      - TRACKER_SCRIPT_NAME=${TRACKER_SCRIPT_NAME:-}
+      - MCP_ENABLED=${MCP_ENABLED:-0}
+      - IGNORE_IP=${IGNORE_IP:-}
+    healthcheck:
+      test: ["CMD-SHELL", "curl http://localhost:3000/api/heartbeat"]
     deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
       labels:
         - traefik.enable=true
         - traefik.http.routers.umami-${NUMBER:-1}.rule=Host(`${DOMAIN:-umami.localhost}`)
-        - traefik.http.routers.umami-${NUMBER:-1}.entrypoints=${SCHEME:-https}
-        - traefik.http.routers.umami-${NUMBER:-1}.service=umami-${NUMBER:-1}
-        - traefik.http.routers.umami-${NUMBER:-1}.tls.certresolver=letsencrypt
         - traefik.http.services.umami-${NUMBER:-1}.loadbalancer.server.port=3000
     networks:
       - internal
       - traefik
 
   postgres:
-    image: postgres:12-alpine
-    entrypoint: /bin/sh
-    command:
-      - -c
-      - |
-        wget -O /docker-entrypoint-initdb.d/schema.postgresql.sql https://raw.githubusercontent.com/mikecao/umami/master/sql/schema.postgresql.sql
-        docker-entrypoint.sh postgres
+    image: ${POSTGRES_IMAGE:-postgres}:${POSTGRES_VERSION:-16-alpine}
     environment:
       - POSTGRES_DB=umami
       - POSTGRES_USER=umami
-      - POSTGRES_PASSWORD=myp@ssw0rd
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "umami"]
     volumes:
       - ${VOLUME_PATH}postgres:/var/lib/postgresql/data
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
     networks:
       - internal
 

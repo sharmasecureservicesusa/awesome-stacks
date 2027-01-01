@@ -1,10 +1,8 @@
 # DOMAIN=example.com docker stack deploy -c kanboard.yml kanboard
 
-version: '3.8'
-
 services:
   kanboard:
-    image: kanboard/kanboard:${VERSION:-v1.2.20}
+    image: kanboard/kanboard:${VERSION:-v1.2.60}
     environment:
       - PLUGIN_INSTALLER=true
       - MAIL_TRANSPORT=${MAIL_TRANSPORT:-smtp}
@@ -17,12 +15,12 @@ services:
       - ${VOLUME_PATH}data:/var/www/app/data
       - ${VOLUME_PATH}plugins:/var/www/app/plugins
     deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
       labels:
         - traefik.enable=true
         - traefik.http.routers.kanboard-${NUMBER:-1}.rule=Host(`${DOMAIN:-kanboard.localhost}`)
-        - traefik.http.routers.kanboard-${NUMBER:-1}.entrypoints=${SCHEME:-https}
-        - traefik.http.routers.kanboard-${NUMBER:-1}.service=kanboard-${NUMBER:-1}
-        - traefik.http.routers.kanboard-${NUMBER:-1}.tls.certresolver=letsencrypt
         - traefik.http.services.kanboard-${NUMBER:-1}.loadbalancer.server.port=80
 
 volumes:

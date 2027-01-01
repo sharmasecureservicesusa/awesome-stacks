@@ -1,0 +1,24 @@
+# DOMAIN=example.com docker stack deploy -c jellyfin.yml jellyfin
+
+services:
+  web:
+    image: jellyfin/jellyfin:${VERSION:-12.4}
+    volumes:
+      - ${VOLUME_PATH}config:/config
+      - ${VOLUME_PATH}cache:/cache
+      - ${VOLUME_PATH}media:/media
+    deploy:
+      labels:
+        - traefik.enable=true
+        - traefik.http.routers.jellyfin-${NUMBER:-1}.rule=Host(`${DOMAIN:-jellyfin.localhost}`)
+        - traefik.http.services.jellyfin-${NUMBER:-1}.loadbalancer.server.port=8096
+
+volumes:
+  config:
+  cache:
+  media:
+
+networks:
+  default:
+    external: true
+    name: traefik-net

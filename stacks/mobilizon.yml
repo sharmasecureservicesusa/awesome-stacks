@@ -1,58 +1,71 @@
-# DOMAIN=example.com docker stack deploy -c mobilizon.yml mobilizon
-
-version: '3.8'
+# DOMAIN=example.com MOBILIZON_INSTANCE_SECRET_KEY_BASE=$(openssl rand -hex 64) MOBILIZON_INSTANCE_SECRET_KEY=$(openssl rand -hex 64) docker stack deploy -c mobilizon.yml mobilizon
+# mobilizon_ctl users.new "admin@example.com" --admin --password "myp@ssw0rd"
 
 services:
-  web:
-    image: framasoft/mobilizon:${VERSION:-1.1.3}
+  init:
+    image: busybox:latest
+    command: chown -R 65534:65534 /var/lib/mobilizon/uploads
     volumes:
-      - ${VOLUME_PATH}data:/app
+      - ${VOLUME_PATH}uploads:/var/lib/mobilizon/uploads
+    deploy:
+      restart_policy:
+        condition: on-failure
+
+  web:
+    image: ${IMAGE:-kaihuri/mobilizon}:${VERSION:-5.3.0}
     environment:
-      - MIX_ENV=${MIX_ENV:-prod}
       - DOCKER=true
+      - MIX_ENV=${MIX_ENV:-prod}
       - MOBILIZON_INSTANCE_NAME=Mobilizon
       - MOBILIZON_INSTANCE_HOST=${DOMAIN:-mobilizon.localhost}
-      - MOBILIZON_INSTANCE_EMAIL=${MOBILIZON_INSTANCE_EMAIL:-admin@example.com}
+      - MOBILIZON_INSTANCE_SECRET_KEY_BASE=${MOBILIZON_INSTANCE_SECRET_KEY_BASE:?}
+      - MOBILIZON_INSTANCE_SECRET_KEY=${MOBILIZON_INSTANCE_SECRET_KEY:?}
+      - MOBILIZON_INSTANCE_EMAIL=${ADMIN_EMAIL:-admin@example.com}
+      - MOBILIZON_REPLY_EMAIL=${ADMIN_EMAIL:-admin@example.com}
+      - MOBILIZON_ADMIN_EMAIL=${ADMIN_EMAIL:-admin@example.com}
       - MOBILIZON_INSTANCE_REGISTRATIONS_OPEN=true
-      - MOBILIZON_DATABASE_PASSWORD=myp@ssw0rd
+      - MOBILIZON_DATABASE_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
       - MOBILIZON_DATABASE_USERNAME=mobilizon
       - MOBILIZON_DATABASE_DBNAME=mobilizon
       - MOBILIZON_DATABASE_HOST=postgres
-    command: >
-      sh -c "cd js &&
-      yarn install &&
-      cd ../ &&
-      mix deps.get &&
-      mix compile &&
-      mix ecto.create &&
-      mix ecto.migrate &&
-      mix phx.server"
+      - MOBILIZON_SMTP_SERVER=${SMTP_HOST}
+      - MOBILIZON_SMTP_HOSTNAME=${SMTP_HOST}
+      - MOBILIZON_SMTP_PORT=${SMTP_PORT:-587}
+      - MOBILIZON_SMTP_SSL=${SMTP_SSL:-false}
+      - MOBILIZON_SMTP_USERNAME=${SMTP_USERNAME}
+      - MOBILIZON_SMTP_PASSWORD=${SMTP_PASSWORD}
+    volumes:
+      - ${VOLUME_PATH}uploads:/var/lib/mobilizon/uploads
     deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
       labels:
         - traefik.enable=true
         - traefik.http.routers.mobilizon-${NUMBER:-1}.rule=Host(`${DOMAIN:-mobilizon.localhost}`)
-        - traefik.http.routers.mobilizon-${NUMBER:-1}.entrypoints=${SCHEME:-https}
-        - traefik.http.routers.mobilizon-${NUMBER:-1}.service=mobilizon-${NUMBER:-1}
-        - traefik.http.routers.mobilizon-${NUMBER:-1}.tls.certresolver=letsencrypt
         - traefik.http.services.mobilizon-${NUMBER:-1}.loadbalancer.server.port=4000
     networks:
       - internal
       - traefik
 
   postgres:
-    image: mdillon/postgis:11
+    image: postgis/postgis:${POSTGIS_VERSION:-16-3.4}
     environment:
       - POSTGRES_DB=mobilizon
       - POSTGRES_USER=mobilizon
-      - POSTGRES_PASSWORD=myp@ssw0rd
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
     volumes:
       - ${VOLUME_PATH}postgres:/var/lib/postgresql/data
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
     networks:
       - internal
 
 volumes:
   postgres:
-  data:
+  uploads:
 
 networks:
   internal:

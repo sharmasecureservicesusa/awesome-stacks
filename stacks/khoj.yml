@@ -1,0 +1,62 @@
+# DOMAIN=example.com ADMIN_PASSWORD=myp@ssw0rd KHOJ_DJANGO_SECRET_KEY=$(openssl rand -hex 32) docker stack deploy -c khoj.yml khoj
+
+services:
+  server:
+    image: ghcr.io/khoj-ai/khoj:${VERSION:-2.0.0}
+    command: --host="0.0.0.0" --port=42110 -vv --anonymous-mode --non-interactive
+    volumes:
+      - ${VOLUME_PATH}config:/root/.khoj/
+      - ${VOLUME_PATH}models:/root/.cache/torch/sentence_transformers
+      - ${VOLUME_PATH}models:/root/.cache/huggingface
+    environment:
+      - POSTGRES_DB=khoj
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=khoj
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
+      - KHOJ_DEBUG=${KHOJ_DEBUG:-False}
+      - KHOJ_DOMAIN=${DOMAIN:-khoj.localhost}
+      - KHOJ_ADMIN_PASSWORD=${ADMIN_PASSWORD:?}
+      - KHOJ_ADMIN_EMAIL=${ADMIN_EMAIL:-admin@example.com}
+      - KHOJ_TELEMETRY_DISABLE=${KHOJ_TELEMETRY_DISABLE:-True}
+      - KHOJ_DJANGO_SECRET_KEY=${KHOJ_DJANGO_SECRET_KEY:?}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+    deploy:
+      labels:
+        - traefik.enable=true
+        - traefik.http.routers.khoj-${NUMBER:-1}.rule=Host(`${DOMAIN:-khoj.localhost}`)
+        - traefik.http.services.khoj-${NUMBER:-1}.loadbalancer.server.port=42110
+    networks:
+      - internal
+      - traefik
+
+  postgres:
+    image: ${POSTGRES_IMAGE:-pgvector/pgvector}:${POSTGRES_VERSION:-pg16}
+    environment:
+      - POSTGRES_DB=khoj
+      - POSTGRES_USER=khoj
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "khoj"]
+    volumes:
+      - ${VOLUME_PATH}postgres:/var/lib/postgresql/data
+    networks:
+      - internal
+
+  sandbox:
+    image: ghcr.io/khoj-ai/terrarium:latest
+    networks:
+      - internal
+
+volumes:
+  config:
+  models:
+  postgres:
+
+networks:
+  internal:
+    driver: overlay
+    attachable: true
+  traefik:
+    external: true
+    name: traefik-net

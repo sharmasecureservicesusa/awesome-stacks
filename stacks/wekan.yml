@@ -1,32 +1,34 @@
 # DOMAIN=example.com docker stack deploy -c wekan.yml wekan
 
-version: '3.8'
-
 services:
   wekan:
-    image: wekanteam/wekan:${VERSION:-v5.41}
+    image: wekanteam/wekan:${VERSION:-v14.27}
     environment:
       - MONGO_URL=mongodb://mongo:27017/wekan
       - VIRTUAL_HOST=${DOMAIN:-wekan.localhost}
-      - ROOT_URL=${SCHEME:-https}://${DOMAIN:-wekan.localhost}
-      - MAIL_URL=${MAIL_URL}
-      - MAIL_FROM=${MAIL_FROM}
+      - ROOT_URL=https://${DOMAIN:-wekan.localhost}
+      - MAIL_URL=smtp://${SMTP_USERNAME}:${SMTP_PASSWORD}@${SMTP_HOST:-localhost}:${SMTP_PORT:-587}
+      - MAIL_FROM=${SMTP_FROM:-noreply@example.com}
     deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
       labels:
         - traefik.enable=true
         - traefik.http.routers.wekan-${NUMBER:-1}.rule=Host(`${DOMAIN:-wekan.localhost}`)
-        - traefik.http.routers.wekan-${NUMBER:-1}.entrypoints=${SCHEME:-https}
-        - traefik.http.routers.wekan-${NUMBER:-1}.service=wekan-${NUMBER:-1}
-        - traefik.http.routers.wekan-${NUMBER:-1}.tls.certresolver=letsencrypt
         - traefik.http.services.wekan-${NUMBER:-1}.loadbalancer.server.port=8080
     networks:
       - traefik
       - internal
 
   mongo:
-    image: mongo:4.0.3
+    image: mongo:8.2
     volumes:
       - ${VOLUME_PATH}mongo:/data/db
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
     networks:
       - internal
 

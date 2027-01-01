@@ -1,0 +1,80 @@
+# DOMAIN=example.com SECRET_KEY=$(openssl rand -hex 32) UTILS_SECRET=$(openssl rand -hex 32) docker stack deploy -c outline.yml outline
+
+services:
+  init:
+    image: busybox:latest
+    command: chown -R 1001:1001 /var/lib/outline/data
+    volumes:
+      - ${VOLUME_PATH}data:/var/lib/outline/data
+    deploy:
+      restart_policy:
+        condition: on-failure
+
+  web:
+    image: outlinewiki/outline:${VERSION:-1.14.1}
+    environment:
+      - PORT=3000
+      - PGSSLMODE=disable
+      - FILE_STORAGE=local
+      - NODE_ENV=production
+      - REDIS_URL=redis://redis:6379
+      - FILE_STORAGE_UPLOAD_MAX_SIZE=262144000
+      - FILE_STORAGE_LOCAL_ROOT_DIR=/var/lib/outline/data
+      - URL=https://${DOMAIN:-outline.localhost}
+      - DATABASE_URL=postgres://outline:myp%40ssw0rd@postgres:5432/outline
+      - SECRET_KEY=${SECRET_KEY:?}
+      - UTILS_SECRET=${UTILS_SECRET:?}
+      - OIDC_CLIENT_ID=${OIDC_CLIENT_ID}
+      - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET}
+      - OIDC_AUTH_URI=${OIDC_AUTH_URI}
+      - OIDC_TOKEN_URI=${OIDC_TOKEN_URI}
+      - OIDC_USERINFO_URI=${OIDC_USERINFO_URI}
+      - OIDC_LOGOUT_URI=${OIDC_LOGOUT_URI}
+      - OIDC_USERNAME_CLAIM=preferred_username
+      - OIDC_DISPLAY_NAME=OpenID Connect
+      - OIDC_SCOPES=openid profile email
+    volumes:
+      - ${VOLUME_PATH}data:/var/lib/outline/data
+    deploy:
+      labels:
+        - traefik.enable=true
+        - traefik.http.routers.outline-${NUMBER:-1}.rule=Host(`${DOMAIN:-outline.localhost}`)
+        - traefik.http.services.outline-${NUMBER:-1}.loadbalancer.server.port=3000
+    networks:
+      - internal
+      - traefik
+
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres}:${POSTGRES_VERSION:-16-alpine}
+    environment:
+      - POSTGRES_DB=outline
+      - POSTGRES_USER=outline
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "outline"]
+    volumes:
+      - ${VOLUME_PATH}postgres:/var/lib/postgresql/data
+    networks:
+      - internal
+
+  redis:
+    image: redis:${REDIS_VERSION:-8-alpine}
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+    volumes:
+      - ${VOLUME_PATH}redis:/data
+    networks:
+      - internal
+
+volumes:
+  data:
+  redis:
+  postgres:
+
+networks:
+  internal:
+    driver: overlay
+    attachable: true
+  traefik:
+    external: true
+    name: traefik-net

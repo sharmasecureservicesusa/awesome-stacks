@@ -1,0 +1,70 @@
+# DOMAIN=example.com ADMIN_PASSWORD=myp@ssw0rd docker stack deploy -c keycloak.yml keycloak
+
+services:
+  init:
+    image: busybox:latest
+    command: chown -R 1000:1000 /opt/keycloak/data /opt/keycloak/providers
+    volumes:
+      - ${VOLUME_PATH}data:/opt/keycloak/data
+      - ${VOLUME_PATH}providers:/opt/keycloak/providers
+    deploy:
+      restart_policy:
+        condition: on-failure
+
+  web:
+    image: keycloak/keycloak:${VERSION:-26.8.4-2}
+    command: start
+    environment:
+      - KC_DB=postgres
+      - KC_DB_USERNAME=keycloak
+      - KC_DB_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
+      - KC_DB_URL_HOST=postgres
+      - KC_HTTP_ENABLED=true
+      - KC_PROXY_HEADERS=xforwarded
+      - KC_HOSTNAME=${DOMAIN:-keycloak.localhost}
+      - KC_BOOTSTRAP_ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
+      - KC_BOOTSTRAP_ADMIN_PASSWORD=${ADMIN_PASSWORD:?}
+    volumes:
+      - ${VOLUME_PATH}data:/opt/keycloak/data
+      - ${VOLUME_PATH}providers:/opt/keycloak/providers
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
+      labels:
+        - traefik.enable=true
+        - traefik.http.routers.keycloak-${NUMBER:-1}.rule=Host(`${DOMAIN:-keycloak.localhost}`)
+        - traefik.http.services.keycloak-${NUMBER:-1}.loadbalancer.server.port=8080
+    networks:
+      - internal
+      - traefik
+
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres}:${POSTGRES_VERSION:-16-alpine}
+    environment:
+      - POSTGRES_DB=keycloak
+      - POSTGRES_USER=keycloak
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "keycloak"]
+    volumes:
+      - ${VOLUME_PATH}postgres:/var/lib/postgresql/data
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
+    networks:
+      - internal
+
+volumes:
+  data:
+  postgres:
+  providers:
+
+networks:
+  internal:
+    driver: overlay
+    attachable: true
+  traefik:
+    external: true
+    name: traefik-net

@@ -1,57 +1,71 @@
-# DOMAIN=example.com docker stack deploy -c pytition.yml pytition
-
-version: '3.8'
+# DOMAIN=example.com SECRET_KEY=$(openssl rand -hex 32) docker stack deploy -c pytition.yml pytition
+# pdm run python pytition/manage.py createsuperuser # Create first admin user
 
 services:
-  web:
-    image: ethibox/pytition:${VERSION:-2.3}
+  app:
+    image: ethibox/pytition:${VERSION:-2.9}
     command:
       - /bin/sh
       - -c
       - |
-        apt-get update && apt-get install -y netcat
-        while ! nc -z db 5432; do echo "waiting for postgres to start..." && sleep 1; done;
-        cp /code/pytition/pytition/settings/config_example.py /config/docker_config.py
-        touch /config/__init__.py
-        sed -i -e 's/localhost/'$$DOMAIN'/g' /config/docker_config.py
-        /code/dev/generate_docker_config.sh
-        python3 /code/pytition/manage.py migrate
-        python3 /code/pytition/manage.py collectstatic
-        python3 /code/pytition/manage.py compilemessages
-        python pytition/manage.py runserver 0.0.0.0:8000
+        cat << 'EOF' > pytition/pytition/settings/__init__.py
+        import os
+        from .base import *
+        DEBUG = False
+        SECRET_KEY = os.environ['SECRET_KEY']
+        ALLOWED_HOSTS = ['${DOMAIN:-pytition.localhost}']
+        CSRF_TRUSTED_ORIGINS = ['https://${DOMAIN:-pytition.localhost}']
+        STATIC_ROOT = '/static'
+        MEDIA_ROOT = '/mediaroot'
+        DATABASES = {'default': {'ENGINE': 'django.db.backends.postgresql', 'HOST': 'postgres', 'NAME': 'pytition', 'USER': 'pytition', 'PASSWORD': '${POSTGRES_PASSWORD:-myp@ssw0rd}'}}
+        EMAIL_HOST = '${SMTP_HOST:-smtp.example.com}'
+        EMAIL_PORT = ${SMTP_PORT:-587}
+        EMAIL_HOST_USER = '${SMTP_USER:-}'
+        EMAIL_HOST_PASSWORD = '${SMTP_PASSWORD:-}'
+        EMAIL_USE_TLS = ${SMTP_TLS:-True}
+        DEFAULT_FROM_EMAIL = '${SMTP_FROM:-noreply@example.com}'
+        ALLOW_REGISTER = ${ALLOW_REGISTER:-True}
+        EOF
+        until pdm run python pytition/manage.py migrate; do sleep 1; done
+        pdm run python pytition/manage.py collectstatic --noinput
+        pdm run python pytition/manage.py compilemessages
+        exec pdm run uwsgi --http :8000 --chdir pytition --module pytition.wsgi --static-map /static=/static --static-map /mediaroot=/mediaroot
     environment:
-      - DJANGO_SETTINGS_MODULE=config.docker_config
-      - PYTHONPATH=/
-      - DOMAIN=${DOMAIN:-pytition.localhost}
+      - SECRET_KEY=${SECRET_KEY:?}
     volumes:
-      - ${VOLUME_PATH}config:/config
       - ${VOLUME_PATH}media:/mediaroot
     deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
       labels:
         - traefik.enable=true
         - traefik.http.routers.pytition-${NUMBER:-1}.rule=Host(`${DOMAIN:-pytition.localhost}`)
-        - traefik.http.routers.pytition-${NUMBER:-1}.entrypoints=${SCHEME:-https}
-        - traefik.http.routers.pytition-${NUMBER:-1}.service=pytition-${NUMBER:-1}
-        - traefik.http.routers.pytition-${NUMBER:-1}.tls.certresolver=letsencrypt
         - traefik.http.services.pytition-${NUMBER:-1}.loadbalancer.server.port=8000
     networks:
       - internal
       - traefik
 
-  db:
-    image: postgres:12-alpine
-    volumes:
-      - ${VOLUME_PATH}db:/var/lib/postgresql/data
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres}:${POSTGRES_VERSION:-16-alpine}
     environment:
-      - POSTGRES_USER=postgres
-      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_DB=pytition
+      - POSTGRES_USER=pytition
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "pytition"]
+    volumes:
+      - ${VOLUME_PATH}postgres:/var/lib/postgresql/data
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
     networks:
       - internal
 
 volumes:
-  db:
-  config:
   media:
+  postgres:
 
 networks:
   internal:

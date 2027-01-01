@@ -1,17 +1,21 @@
-# DOMAIN=example.com docker stack deploy -c peertube.yml peertube
-
-version: '3.8'
+# DOMAIN=example.com ADMIN_PASSWORD=myp@ssw0rd PEERTUBE_SECRET=$(openssl rand -hex 32) docker stack deploy -c peertube.yml peertube
 
 services:
   peertube:
-    image: chocobozzz/peertube:${VERSION:-v3.3.0-buster}
+    image: chocobozzz/peertube:${VERSION:-v9.0.1}
+    ports:
+      - target: 1935
+        published: ${RTMP_PORT:-1935}
+        protocol: tcp
+        mode: host
     environment:
-      - PEERTUBE_DB_USERNAME=peertube
-      - PEERTUBE_DB_PASSWORD=myp@ssw0rd
+      - PEERTUBE_DB_USERNAME=${POSTGRES_USER:-peertube}
+      - PEERTUBE_DB_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
       - PEERTUBE_WEBSERVER_HOSTNAME=${DOMAIN:-peertube.localhost}
-      - PEERTUBE_WEBSERVER_PORT=${PORT:-443}
+      - PEERTUBE_WEBSERVER_PORT=${PEERTUBE_WEBSERVER_PORT:-443}
       - PEERTUBE_WEBSERVER_HTTPS=${HTTPS:-true}
       - PEERTUBE_ADMIN_EMAIL=${ADMIN_EMAIL:-admin@example.com}
+      - PEERTUBE_LOG_ANONYMIZE_IP=true
       - PEERTUBE_SMTP_USERNAME=${SMTP_USERNAME}
       - PEERTUBE_SMTP_PASSWORD=${SMTP_PASSWORD}
       - PEERTUBE_SMTP_HOSTNAME=${SMTP_HOSTNAME}
@@ -19,35 +23,44 @@ services:
       - PEERTUBE_SMTP_FROM=${SMTP_FROM}
       - PEERTUBE_SMTP_TLS=${SMTP_TLS:-true}
       - PEERTUBE_SMTP_DISABLE_STARTTLS=false
-      - PT_INITIAL_ROOT_PASSWORD=${ADMIN_PASSWORD:-myp@ssw0rd}
+      - PEERTUBE_SECRET=${PEERTUBE_SECRET:?}
+      - PT_INITIAL_ROOT_PASSWORD=${ADMIN_PASSWORD:?}
     volumes:
       - ${VOLUME_PATH}data:/data
       - ${VOLUME_PATH}config:/config
     deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-4G}
       labels:
         - traefik.enable=true
         - traefik.http.routers.peertube-${NUMBER:-1}.rule=Host(`${DOMAIN:-peertube.localhost}`)
-        - traefik.http.routers.peertube-${NUMBER:-1}.entrypoints=${SCHEME:-https}
-        - traefik.http.routers.peertube-${NUMBER:-1}.service=peertube-${NUMBER:-1}
-        - traefik.http.routers.peertube-${NUMBER:-1}.tls.certresolver=letsencrypt
         - traefik.http.services.peertube-${NUMBER:-1}.loadbalancer.server.port=9000
     networks:
       - internal
       - traefik
 
   postgres:
-    image: postgres:12-alpine
+    image: ${POSTGRES_IMAGE:-postgres}:${POSTGRES_VERSION:-16-alpine}
     environment:
-      - POSTGRES_DB=peertube
-      - POSTGRES_USER=peertube
-      - POSTGRES_PASSWORD=myp@ssw0rd
+      - POSTGRES_DB=${POSTGRES_DB:-peertube}
+      - POSTGRES_USER=${POSTGRES_USER:-peertube}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
     volumes:
       - ${VOLUME_PATH}postgres:/var/lib/postgresql/data
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
     networks:
       - internal
 
   redis:
-    image: redis:6-alpine
+    image: redis:${REDIS_VERSION:-8-alpine}
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
     networks:
       - internal
 

@@ -1,55 +1,81 @@
 # DOMAIN=example.com docker stack deploy -c matomo.yml matomo
 
-version: '3.8'
-
 services:
   nginx:
-    image: ethibox/nginx-proxy
-    command:
-      - /bin/sh
-      - -c
-      - |
-        sed -i -e 's/app:9000/'$$STACK_NAME'_app:9000/g' /etc/nginx/nginx.conf
-        nginx -g 'daemon off;'
+    image: ethibox/nginx-proxy:latest
     environment:
-      - STACK_NAME={{ index .Service.Labels "com.docker.stack.namespace" }}
+      - NGINX_TEMPLATE=${NGINX_TEMPLATE:-/etc/nginx/matomo.template}
+      - SERVER_NAME={{ index .Service.Labels "com.docker.stack.namespace" }}_app
     volumes:
       - ${VOLUME_PATH}data:/var/www/html:ro
-      - ${VOLUME_PATH}data:/var/www/html/config:ro
+      - ${VOLUME_PATH}config:/var/www/html/config:ro
     deploy:
+      update_config:
+        order: start-first
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
       labels:
         - traefik.enable=true
         - traefik.http.routers.matomo-${NUMBER:-1}.rule=Host(`${DOMAIN:-matomo.localhost}`)
-        - traefik.http.routers.matomo-${NUMBER:-1}.entrypoints=${SCHEME:-https}
-        - traefik.http.routers.matomo-${NUMBER:-1}.service=matomo-${NUMBER:-1}
-        - traefik.http.routers.matomo-${NUMBER:-1}.tls.certresolver=letsencrypt
         - traefik.http.services.matomo-${NUMBER:-1}.loadbalancer.server.port=80
     networks:
       - internal
       - traefik
 
   app:
-    image: matomo:${VERSION:-4.4.1-fpm-alpine}
-    environment:
+    image: &image matomo:${VERSION:-6.0.1-fpm-alpine}
+    environment: &environment
       - MATOMO_DATABASE_USERNAME=matomo
       - MATOMO_DATABASE_DBNAME=matomo
-      - MATOMO_DATABASE_PASSWORD=myp@ssw0rd
+      - MATOMO_DATABASE_PASSWORD=${MYSQL_PASSWORD:-myp@ssw0rd}
       - MATOMO_DATABASE_HOST=mariadb
-    volumes:
-      - ${VOLUME_PATH}config:/var/www/html/config:cached
-      - ${VOLUME_PATH}data:/var/www/html:cached
+    volumes: &volumes
+      - ${VOLUME_PATH}config:/var/www/html/config
+      - ${VOLUME_PATH}data:/var/www/html
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
+    networks:
+      - internal
+
+  cron:
+    image: *image
+    environment: *environment
+    volumes: *volumes
+    entrypoint: /bin/sh
+    command:
+      - -c
+      - |
+        cp -a /usr/src/matomo/. /var/www/html/
+        php /var/www/html/console core:update --yes
+        php /var/www/html/console diagnostics:unexpected-files --delete --no-interaction
+        chown -R www-data:www-data /var/www/html
+        echo "0 * * * * /usr/local/bin/php /var/www/html/console core:archive --url=http://localhost" > /var/spool/cron/crontabs/www-data
+        exec crond -f
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
     networks:
       - internal
 
   mariadb:
-    image: mariadb:10.5.9
+    image: mariadb:${MARIADB_VERSION:-11.4}
+    command: --max-allowed-packet=64MB
     volumes:
       - ${VOLUME_PATH}mariadb:/var/lib/mysql
     environment:
-      - MYSQL_ROOT_PASSWORD=myp@ssw0rd
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:-myp@ssw0rd}
       - MYSQL_DATABASE=matomo
       - MYSQL_USER=matomo
-      - MYSQL_PASSWORD=myp@ssw0rd
+      - MYSQL_PASSWORD=${MYSQL_PASSWORD:-myp@ssw0rd}
+      - MARIADB_AUTO_UPGRADE=1
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
     networks:
       - internal
 

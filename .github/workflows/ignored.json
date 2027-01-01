@@ -1,0 +1,12 @@
+[
+  "stacks/calendso.yml",
+  "stacks/chatwoot.yml",
+  "stacks/dokos.yml",
+  "stacks/ipfs.yml",
+  "stacks/siyuan.yml",
+  "stacks/coturn.yml",
+  "stacks/solidtime.yml",
+  "stacks/adminer.yml",
+  "stacks/registry.yml",
+  "stacks/jenkins.yml"
+]

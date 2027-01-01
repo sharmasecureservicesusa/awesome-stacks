@@ -1,0 +1,55 @@
+# DOMAIN=example.com APP_SECRET=$(openssl rand -hex 32) docker stack deploy -c docmost.yml docmost
+
+services:
+  app:
+    image: docmost/docmost:${VERSION:-0.99.0}
+    environment:
+      - APP_SECRET=${APP_SECRET:?}
+      - APP_URL=https://${DOMAIN:-docmost.localhost}
+      - DATABASE_URL=postgresql://docmost:myp%40ssw0rd@postgres:5432/docmost?schema=public
+      - REDIS_URL=redis://redis:6379
+    volumes:
+      - ${VOLUME_PATH}data:/app/data/storage
+    deploy:
+      labels:
+        - traefik.enable=true
+        - traefik.http.routers.docmost-${NUMBER:-1}.rule=Host(`${DOMAIN:-docmost.localhost}`)
+        - traefik.http.services.docmost-${NUMBER:-1}.loadbalancer.server.port=3000
+    networks:
+      - internal
+      - traefik
+
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres}:${POSTGRES_VERSION:-16-alpine}
+    environment:
+      - POSTGRES_DB=docmost
+      - POSTGRES_USER=docmost
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "docmost"]
+    volumes:
+      - ${VOLUME_PATH}postgres:/var/lib/postgresql/data
+    networks:
+      - internal
+
+  redis:
+    image: redis:${REDIS_VERSION:-8-alpine}
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+    volumes:
+      - ${VOLUME_PATH}redis:/data
+    networks:
+      - internal
+
+volumes:
+  postgres:
+  redis:
+  data:
+
+networks:
+  internal:
+    driver: overlay
+    attachable: true
+  traefik:
+    external: true
+    name: traefik-net

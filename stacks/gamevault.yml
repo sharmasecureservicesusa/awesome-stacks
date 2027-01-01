@@ -1,0 +1,46 @@
+# DOMAIN=example.com SERVER_ADMIN_PASSWORD=myp@ssw0rd docker stack deploy -c gamevault.yml gamevault
+
+services:
+  app:
+    image: ethibox/gamevault:${VERSION:-latest}
+    environment:
+      - DB_HOST=postgres
+      - DB_USERNAME=gamevault
+      - DB_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
+      - DB_SYSTEM=postgresql
+      - SERVER_ACCOUNT_ACTIVATION_DISABLED=${SERVER_ACCOUNT_ACTIVATION_DISABLED:-false}
+      - SERVER_ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
+      - SERVER_ADMIN_PASSWORD=${SERVER_ADMIN_PASSWORD:?}
+      - RAWG_API_KEY=${RAWG_API_KEY:-yourapikeyhere}
+    deploy:
+      labels:
+        - traefik.enable=true
+        - traefik.http.routers.gamevault-${NUMBER:-1}.rule=Host(`${DOMAIN:-gamevault.localhost}`)
+        - traefik.http.services.gamevault-${NUMBER:-1}.loadbalancer.server.port=8080
+    networks:
+      - internal
+      - traefik
+
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres}:${POSTGRES_VERSION:-16-alpine}
+    environment:
+      - POSTGRES_DB=gamevault
+      - POSTGRES_USER=gamevault
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "gamevault"]
+    volumes:
+      - ${VOLUME_PATH}postgres:/var/lib/postgresql/data
+    networks:
+      - internal
+
+volumes:
+  postgres:
+
+networks:
+  internal:
+    driver: overlay
+    attachable: true
+  traefik:
+    external: true
+    name: traefik-net

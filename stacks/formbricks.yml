@@ -1,0 +1,58 @@
+# DOMAIN=example.com CRON_SECRET=$(openssl rand -hex 32) ENCRYPTION_KEY=$(openssl rand -hex 32) NEXTAUTH_SECRET=$(openssl rand -hex 32) docker stack deploy -c formbricks.yml formbricks
+
+services:
+  app:
+    image: formbricks/formbricks:${VERSION:-3.6.0}
+    environment:
+      - WEBAPP_URL=https://${DOMAIN:-formbricks.localhost}
+      - DATABASE_URL=postgresql://formbricks:${POSTGRES_PASSWORD:-myp@ssw0rd}@postgres:5432/formbricks?schema=public
+      - MAIL_FROM=${SMTP_FROM:-noreply@example.com}
+      - SMTP_HOST=${SMTP_HOST:-smtp.example.com}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USER=${SMTP_USERNAME:-noreply@example.com}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-myp@ssw0rd}
+      - SMTP_SECURE_ENABLED=${SMTP_SECURE_ENABLED:-0}
+      - SHORT_URL_BASE=${SHORT_URL_BASE}
+      - EMAIL_VERIFICATION_DISABLED=${EMAIL_VERIFICATION_DISABLED:-1}
+      - PASSWORD_RESET_DISABLED=${PASSWORD_RESET_DISABLED:-0}
+      - EMAIL_AUTH_DISABLED=${EMAIL_AUTH_DISABLED:-0}
+      - SIGNUP_DISABLED=${SIGNUP_DISABLED:-0}
+      - INVITE_DISABLED=${INVITE_DISABLED:-0}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY:?}
+      - CRON_SECRET=${CRON_SECRET:?}
+      - NEXTAUTH_SECRET=${NEXTAUTH_SECRET:?}
+    volumes:
+      - ${VOLUME_PATH}uploads:/home/nextjs/apps/web/uploads/
+    deploy:
+      labels:
+        - traefik.enable=true
+        - traefik.http.routers.formbricks-${NUMBER:-1}.rule=Host(`${DOMAIN:-formbricks.localhost}`)
+        - traefik.http.services.formbricks-${NUMBER:-1}.loadbalancer.server.port=3000
+    networks:
+      - internal
+      - traefik
+
+  postgres:
+    image: ${POSTGRES_IMAGE:-pgvector/pgvector}:${POSTGRES_VERSION:-pg16}
+    environment:
+      - POSTGRES_DB=formbricks
+      - POSTGRES_USER=formbricks
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "formbricks"]
+    volumes:
+      - ${VOLUME_PATH}postgres:/var/lib/postgresql/data
+    networks:
+      - internal
+
+volumes:
+  uploads:
+  postgres:
+
+networks:
+  internal:
+    driver: overlay
+    attachable: true
+  traefik:
+    external: true
+    name: traefik-net

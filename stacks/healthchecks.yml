@@ -1,0 +1,72 @@
+# DOMAIN=example.com SECRET_KEY=$(openssl rand -hex 32) docker stack deploy -c healthchecks.yml healthchecks
+
+services:
+  app:
+    image: healthchecks/healthchecks:${VERSION:-v5.1}
+    command: bash -c 'while !</dev/tcp/postgres/5432; do sleep 1; done; /opt/healthchecks/run.sh'
+    environment:
+      - ALLOWED_HOSTS=${DOMAIN:-healthchecks.localhost}
+      - DB=postgres
+      - DB_CONN_MAX_AGE=0
+      - DB_HOST=postgres
+      - DB_USER=healthchecks
+      - DB_NAME=healthchecks
+      - DB_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
+      - DB_PORT=5432
+      - DB_SSLMODE=prefer
+      - DEBUG=${DEBUG:-False}
+      - DEFAULT_FROM_EMAIL=${SMTP_FROM:-noreply@example.com}
+      - EMAIL_HOST=${SMTP_HOST:-smtp.example.com}
+      - EMAIL_HOST_PASSWORD=${SMTP_PASSWORD}
+      - EMAIL_HOST_USER=${SMTP_USER}
+      - EMAIL_PORT=${SMTP_PORT:-587}
+      - EMAIL_USE_TLS=${SMTP_TLS:-True}
+      - EMAIL_USE_SSL=${SMTP_SSL:-False}
+      - EMAIL_USE_VERIFICATION=True
+      - SITE_NAME=Healthchecks
+      - SECRET_KEY=${SECRET_KEY:?}
+      - WEBHOOKS_ENABLED=${WEBHOOKS_ENABLED:-False}
+      - REGISTRATION_OPEN=${REGISTRATION_OPEN:-True}
+      - PING_EMAIL_DOMAIN=${DOMAIN:-healthchecks.localhost}
+      - SITE_ROOT=https://${DOMAIN:-healthchecks.localhost}
+      - SITE_LOGO_URL=https://healthchecks.io/static/img/logo-full-ua.svg
+      - PING_ENDPOINT=https://${DOMAIN:-healthchecks.localhost}/ping/
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
+      labels:
+        - traefik.enable=true
+        - traefik.http.routers.healthchecks-${NUMBER:-1}.rule=Host(`${DOMAIN:-healthchecks.localhost}`)
+        - traefik.http.services.healthchecks-${NUMBER:-1}.loadbalancer.server.port=8000
+    networks:
+      - internal
+      - traefik
+
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres}:${POSTGRES_VERSION:-16-alpine}
+    environment:
+      - POSTGRES_DB=healthchecks
+      - POSTGRES_USER=healthchecks
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "healthchecks"]
+    volumes:
+      - ${VOLUME_PATH}postgres:/var/lib/postgresql/data
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
+    networks:
+      - internal
+
+volumes:
+  postgres:
+
+networks:
+  internal:
+    driver: overlay
+    attachable: true
+  traefik:
+    external: true
+    name: traefik-net

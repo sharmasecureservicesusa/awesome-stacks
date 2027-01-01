@@ -1,0 +1,62 @@
+# DOMAIN=example.com AP_ENCRYPTION_KEY=$(openssl rand -hex 16) AP_JWT_SECRET=$(openssl rand -hex 32) docker stack deploy -c activepieces.yml activepieces
+
+services:
+  web:
+    image: ghcr.io/activepieces/activepieces:${VERSION:-0.95.0}
+    environment:
+      - AP_POSTGRES_PORT=5432
+      - AP_POSTGRES_HOST=postgres
+      - AP_POSTGRES_DATABASE=activepieces
+      - AP_POSTGRES_USERNAME=activepieces
+      - AP_POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
+      - AP_REDIS_HOST=redis
+      - AP_REDIS_PORT=6379
+      - AP_FRONTEND_URL=https://${DOMAIN:-activepieces.localhost}
+      - AP_ENCRYPTION_KEY=${AP_ENCRYPTION_KEY:?}
+      - AP_JWT_SECRET=${AP_JWT_SECRET:?}
+      - AP_ENVIRONMENT=prod
+    volumes:
+      - ${VOLUME_PATH}cache:/usr/src/app/cache
+    deploy:
+      labels:
+        - traefik.enable=true
+        - traefik.http.routers.activepieces-${NUMBER:-1}.rule=Host(`${DOMAIN:-activepieces.localhost}`)
+        - traefik.http.services.activepieces-${NUMBER:-1}.loadbalancer.server.port=80
+    networks:
+      - internal
+      - traefik
+
+  redis:
+    image: redis:${REDIS_VERSION:-8-alpine}
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+    volumes:
+      - ${VOLUME_PATH}redis:/data
+    networks:
+      - internal
+
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres}:${POSTGRES_VERSION:-16-alpine}
+    environment:
+      - POSTGRES_DB=activepieces
+      - POSTGRES_USER=activepieces
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "activepieces"]
+    volumes:
+      - ${VOLUME_PATH}postgres:/var/lib/postgresql/data
+    networks:
+      - internal
+
+volumes:
+  cache:
+  redis:
+  postgres:
+
+networks:
+  internal:
+    driver: overlay
+    attachable: true
+  traefik:
+    external: true
+    name: traefik-net

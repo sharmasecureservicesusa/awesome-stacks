@@ -1,37 +1,33 @@
 # DOMAIN=example.com docker stack deploy -c pydio.yml pydio
 
-version: '3.8'
-
 services:
   pydio:
-    image: pydio/cells:${VERSION:-2.2.9}
+    image: pydio/cells:${VERSION:-5.1.2}
     volumes:
-      - ${VOLUME_PATH}data:/var/cells:cached
+      - ${VOLUME_PATH}data:/var/cells
     environment:
       - CELLS_BIND=0.0.0.0:8080
-      - CELLS_EXTERNAL=${SCHEME:-https}://${DOMAIN:-pydio.localhost}
+      - CELLS_EXTERNAL=https://${DOMAIN:-pydio.localhost}
       - CELLS_NO_TLS=1
     deploy:
       labels:
         - traefik.enable=true
         - traefik.http.routers.pydio-${NUMBER:-1}.rule=Host(`${DOMAIN:-pydio.localhost}`)
-        - traefik.http.routers.pydio-${NUMBER:-1}.entrypoints=${SCHEME:-https}
-        - traefik.http.routers.pydio-${NUMBER:-1}.service=pydio-${NUMBER:-1}
-        - traefik.http.routers.pydio-${NUMBER:-1}.tls.certresolver=letsencrypt
         - traefik.http.services.pydio-${NUMBER:-1}.loadbalancer.server.port=8080
     networks:
       - internal
       - traefik
 
   mariadb:
-    image: mariadb:10.5.9
+    image: mariadb:${MARIADB_VERSION:-11.4}
     volumes:
-      - ${VOLUME_PATH}mariadb:/var/lib/mysql:cached
+      - ${VOLUME_PATH}mariadb:/var/lib/mysql
     environment:
-      - MYSQL_ROOT_PASSWORD=myp@ssw0rd
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:-myp@ssw0rd}
       - MYSQL_DATABASE=pydio
       - MYSQL_USER=pydio
-      - MYSQL_PASSWORD=myp@ssw0rd
+      - MYSQL_PASSWORD=${MYSQL_PASSWORD:-myp@ssw0rd}
+      - MARIADB_AUTO_UPGRADE=1
     networks:
       - internal
 

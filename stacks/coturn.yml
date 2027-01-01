@@ -1,0 +1,32 @@
+# DOMAIN=turn.example.com EXTERNAL_IP=$(curl -s ifconfig.me) JVB_ADVERTISE_IPS=203.0.113.10 TURN_CREDENTIALS=$(openssl rand -hex 32) docker stack deploy -c coturn.yml coturn
+
+services:
+  coturn:
+    image: coturn/coturn:${VERSION:-4.19.2}
+    entrypoint: sh -c
+    command:
+      - |
+        exec turnserver --log-file=stdout --listening-port=3478 --no-tls --fingerprint --web-admin-listen-on-workers \
+          --use-auth-secret --static-auth-secret=${TURN_CREDENTIALS:?} --realm=${DOMAIN:-turn.localhost} \
+          --external-ip=${EXTERNAL_IP:?} \
+          --relay-ip=$$(hostname -I | grep -o "172\.18\.[0-9]*\.[0-9]*") \
+          --no-tcp-relay \
+          --denied-peer-ip=0.0.0.0-255.255.255.255 \
+          --allowed-peer-ip=${JVB_ADVERTISE_IPS:?} \
+          --no-multicast-peers
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
+      labels:
+        - traefik.enable=true
+        - traefik.tcp.routers.coturn-${NUMBER:-1}.tls.certresolver=letsencrypt
+        - traefik.tcp.routers.coturn-${NUMBER:-1}.rule=HostSNI(`${DOMAIN:-turn.localhost}`)
+        - traefik.tcp.services.coturn-${NUMBER:-1}.loadbalancer.server.port=3478
+    networks:
+      - traefik
+
+networks:
+  traefik:
+    external: true
+    name: traefik-net

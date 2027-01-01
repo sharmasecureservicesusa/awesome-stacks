@@ -1,95 +1,154 @@
 # DOMAIN=example.com docker stack deploy -c zammad.yml zammad
 
-version: '3.8'
-
 services:
-  zammad-nginx:
-    image: zammad/zammad-docker-compose:zammad-${VERSION:-4.1.0-61}
-    command: ["zammad-nginx"]
-    environment:
-      - NGINX_SERVER_SCHEME=${SCHEME:-https}
+  zammad-chown:
+    image: busybox:latest
+    command: chown -R 1000:1000 /opt/zammad/var /opt/zammad/storage /usr/share/elasticsearch/data
     volumes:
-      - ${VOLUME_PATH}zammad:/opt/zammad
-    deploy:
-      labels:
-        - traefik.enable=true
-        - traefik.http.routers.zammad-${NUMBER:-1}.rule=Host(`${DOMAIN:-zammad.localhost}`)
-        - traefik.http.routers.zammad-${NUMBER:-1}.entrypoints=${SCHEME:-https}
-        - traefik.http.routers.zammad-${NUMBER:-1}.service=zammad-${NUMBER:-1}
-        - traefik.http.routers.zammad-${NUMBER:-1}.tls.certresolver=letsencrypt
-        - traefik.http.services.zammad-${NUMBER:-1}.loadbalancer.server.port=8080
-        - traefik.http.routers.zammad-${NUMBER:-1}.middlewares=zammad-${NUMBER:-1}
-        - traefik.http.middlewares.zammad-${NUMBER:-1}.headers.customRequestHeaders.X-Forwarded-Proto=${SCHEME:-https}
-    networks:
-      - traefik
-      - internal
-
-  zammad-elasticsearch:
-    image: zammad/zammad-docker-compose:zammad-elasticsearch-${VERSION:-4.1.0-61}
-    environment:
-      - discovery.type=single-node
-    volumes:
+      - ${VOLUME_PATH}var:/opt/zammad/var
+      - ${VOLUME_PATH}storage:/opt/zammad/storage
       - ${VOLUME_PATH}elasticsearch:/usr/share/elasticsearch/data
-    networks:
-      - internal
+    deploy:
+      restart_policy:
+        condition: on-failure
 
   zammad-init:
-    image: zammad/zammad-docker-compose:zammad-${VERSION:-4.1.0-61}
+    image: &image zammad/zammad-docker-compose:${VERSION:-7.3.1-0070}
     command: ["zammad-init"]
-    volumes:
-      - ${VOLUME_PATH}zammad:/opt/zammad
-    environment:
-      - POSTGRESQL_PASS=myp@ssw0rd
+    volumes: &volumes
+      - ${VOLUME_PATH}var:/opt/zammad/var
+      - ${VOLUME_PATH}storage:/opt/zammad/storage
+    environment: &environment
+      - NGINX_SERVER_SCHEME=https
       - POSTGRESQL_DB=zammad
+      - POSTGRESQL_USER=zammad
+      - POSTGRESQL_PASS=${POSTGRES_PASSWORD:-myp@ssw0rd}
+      - POSTGRESQL_HOST=zammad-postgresql
+      - POSTGRESQL_OPTIONS=${POSTGRESQL_OPTIONS:-?pool=50}
+      - MEMCACHE_SERVERS=${MEMCACHE_SERVERS:-zammad-memcached:11211}
+      - REDIS_URL=redis://zammad-redis:6379
+      - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
+      - WEB_CONCURRENCY=${WEB_CONCURRENCY:-2}
+      - TZ=${TZ:-Europe/Paris}
     deploy:
       restart_policy:
         condition: on-failure
     networks:
       - internal
 
+  zammad-nginx:
+    image: *image
+    command: ["zammad-nginx"]
+    environment: *environment
+    volumes: *volumes
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
+      labels:
+        - traefik.enable=true
+        - traefik.http.routers.zammad-${NUMBER:-1}.rule=Host(`${DOMAIN:-zammad.localhost}`)
+        - traefik.http.services.zammad-${NUMBER:-1}.loadbalancer.server.port=8080
+        - traefik.http.routers.zammad-${NUMBER:-1}.middlewares=zammad-${NUMBER:-1}
+        - traefik.http.middlewares.zammad-${NUMBER:-1}.headers.customRequestHeaders.X-Forwarded-Proto=https
+    networks:
+      - traefik
+      - internal
+
+  zammad-elasticsearch:
+    image: elasticsearch:${ELASTICSEARCH_VERSION:-9.3.1}
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - ES_JAVA_OPTS=${ES_JAVA_OPTS:--Xms512m -Xmx512m}
+    volumes:
+      - ${VOLUME_PATH}elasticsearch:/usr/share/elasticsearch/data
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
+    networks:
+      - internal
+
   zammad-memcached:
-    image: memcached:1.5.22-alpine
+    image: memcached:1.6.41-alpine
     command: memcached -m 256M
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
     networks:
       - internal
 
   zammad-postgresql:
-    image: postgres:12-alpine
+    image: ${POSTGRES_IMAGE:-postgres}:${POSTGRES_VERSION:-16-alpine}
+    command: postgres -c 'max_connections=250'
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "zammad"]
     volumes:
       - ${VOLUME_PATH}postgresql:/var/lib/postgresql/data
     environment:
-      - POSTGRES_USER=zammad
-      - POSTGRES_PASSWORD=myp@ssw0rd
       - POSTGRES_DB=zammad
+      - POSTGRES_USER=zammad
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
+    networks:
+      - internal
+
+  zammad-redis:
+    image: redis:${REDIS_VERSION:-8-alpine}
+    volumes:
+      - ${VOLUME_PATH}redis:/data
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
     networks:
       - internal
 
   zammad-railsserver:
-    image: zammad/zammad-docker-compose:zammad-${VERSION:-4.1.0-61}
+    image: *image
     command: ["zammad-railsserver"]
-    volumes:
-      - ${VOLUME_PATH}zammad:/opt/zammad
+    environment: *environment
+    volumes: *volumes
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
     networks:
       - internal
 
   zammad-scheduler:
-    image: zammad/zammad-docker-compose:zammad-${VERSION:-4.1.0-61}
+    image: *image
     command: ["zammad-scheduler"]
-    volumes:
-      - ${VOLUME_PATH}zammad:/opt/zammad
+    environment: *environment
+    volumes: *volumes
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
     networks:
       - internal
 
   zammad-websocket:
-    image: zammad/zammad-docker-compose:zammad-${VERSION:-4.1.0-61}
+    image: *image
     command: ["zammad-websocket"]
-    volumes:
-      - ${VOLUME_PATH}zammad:/opt/zammad
+    environment: *environment
+    volumes: *volumes
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
     networks:
       - internal
 
 volumes:
-  zammad:
+  var:
+  redis:
+  storage:
   elasticsearch:
   postgresql:
 

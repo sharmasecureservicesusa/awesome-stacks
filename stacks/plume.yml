@@ -1,16 +1,12 @@
-# DOMAIN=example.com docker stack deploy -c plume.yml plume
-
-version: '3.8'
+# DOMAIN=example.com ADMIN_PASSWORD=myp@ssw0rd ROCKET_SECRET_KEY=$(openssl rand -base64 32) docker stack deploy -c plume.yml plume
 
 services:
   server:
-    image: plumeorg/plume:${VERSION:-v0.6.0}
+    image: plumeorg/plume:${VERSION:-0.7.2}
     command:
       - /bin/sh
       - -c
       - |
-        apt install -y wget
-        wget -O /app/.env https://docs.joinplu.me/docker.sample.env
         plm migration run
         plm search init
         plm instance new -d $$BASE_URL -n $$INSTANCE_NAME
@@ -18,11 +14,13 @@ services:
         plume
     environment:
       - BASE_URL=${DOMAIN:-plume.localhost}
+      - DATABASE_URL=postgres://plume:myp%40ssw0rd@postgres:5432/plume
+      - ROCKET_ADDRESS=0.0.0.0
       - MAIL_SERVER=${MAIL_SERVER:-example.org}
-      - ROCKET_SECRET_KEY=${ROCKET_SECRET_KEY:-Hw5KPcdin+w8YNvUB9/0ZQgf1N5PVnPOnj4fGTBcgF0=}
+      - ROCKET_SECRET_KEY=${ROCKET_SECRET_KEY:?}
       - INSTANCE_NAME=${INSTANCE_NAME:-Plume}
       - ADMIN_EMAIL=${ADMIN_EMAIL:-admin@domain.name}
-      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-myp@ssw0rd}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:?}
     volumes:
       - ${VOLUME_PATH}media:/app/static/media
       - ${VOLUME_PATH}search_index:/app/search_index
@@ -30,20 +28,17 @@ services:
       labels:
         - traefik.enable=true
         - traefik.http.routers.plume-${NUMBER:-1}.rule=Host(`${DOMAIN:-plume.localhost}`)
-        - traefik.http.routers.plume-${NUMBER:-1}.entrypoints=${SCHEME:-https}
-        - traefik.http.routers.plume-${NUMBER:-1}.service=plume-${NUMBER:-1}
-        - traefik.http.routers.plume-${NUMBER:-1}.tls.certresolver=letsencrypt
         - traefik.http.services.plume-${NUMBER:-1}.loadbalancer.server.port=7878
     networks:
       - internal
       - traefik
 
   postgres:
-    image: postgres:12-alpine
+    image: ${POSTGRES_IMAGE:-postgres}:${POSTGRES_VERSION:-16-alpine}
     environment:
       - POSTGRES_DB=plume
       - POSTGRES_USER=plume
-      - POSTGRES_PASSWORD=passw0rd
+      - POSTGRES_PASSWORD=myp@ssw0rd
     volumes:
       - ${VOLUME_PATH}postgres:/var/lib/postgresql/data
     networks:

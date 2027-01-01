@@ -1,0 +1,56 @@
+# DOMAIN=example.com SECRET_PASSWORD=$(openssl rand -hex 32) docker stack deploy -c rallly.yml rallly
+
+services:
+  web:
+    image: lukevella/rallly:${VERSION:-4.18.0}
+    environment:
+      - DATABASE_URL=postgres://rallly:${POSTGRES_PASSWORD:-myp@ssw0rd}@postgres/rallly
+      - NEXT_PUBLIC_BASE_URL=https://${DOMAIN:-rallly.localhost}
+      - NEXTAUTH_URL=https://${DOMAIN:-rallly.localhost}
+      - NEXT_PUBLIC_SELF_HOSTED=${NEXT_PUBLIC_SELF_HOSTED:-true}
+      - SECRET_PASSWORD=${SECRET_PASSWORD:?}
+      - SUPPORT_EMAIL=${SMTP_FROM:-admin@example.com}
+      - SMTP_HOST=${SMTP_HOST}
+      - SMTP_USER=${SMTP_USERNAME}
+      - SMTP_PWD=${SMTP_PASSWORD}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_SECURE=${SMTP_SSL:-false}
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
+      labels:
+        - traefik.enable=true
+        - traefik.http.routers.rallly-${NUMBER:-1}.rule=Host(`${DOMAIN:-rallly.localhost}`)
+        - traefik.http.services.rallly-${NUMBER:-1}.loadbalancer.server.port=3000
+    networks:
+      - internal
+      - traefik
+
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres}:${POSTGRES_VERSION:-16-alpine}
+    environment:
+      - POSTGRES_DB=rallly
+      - POSTGRES_USER=rallly
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-myp@ssw0rd}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "rallly"]
+    volumes:
+      - ${VOLUME_PATH}postgres:/var/lib/postgresql/data
+    deploy:
+      resources:
+        limits:
+          memory: ${MEMORY_LIMIT:-2G}
+    networks:
+      - internal
+
+volumes:
+  postgres:
+
+networks:
+  internal:
+    driver: overlay
+    attachable: true
+  traefik:
+    external: true
+    name: traefik-net
